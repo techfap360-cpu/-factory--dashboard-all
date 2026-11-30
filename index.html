@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factory Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--tx:#e2e8f0;--mu:#94a3b8;--ac:#38bdf8;--ok:#4ade80;--wa:#fbbf24;--er:#f87171}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}
+.ctl{display:flex;gap:10px;align-items:center;color:var(--mu);font-size:13px}
+select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+nav{display:flex;gap:6px;padding:10px 18px;overflow-x:auto}
+nav button{white-space:nowrap}
+nav button.on{background:var(--ac);color:#0f172a;border-color:var(--ac);font-weight:600}
+main{padding:0 18px 30px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card.click{cursor:pointer}
+.card h3{margin:0 0 8px;font-size:15px}
+.k{font-size:12px;color:var(--mu)}
+.v{font-size:22px;font-weight:700}
+.row{display:flex;justify-content:space-between;margin-top:6px;font-size:13px}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;background:#334155}
+.b-ok{background:#14532d;color:var(--ok)}.b-wa{background:#713f12;color:var(--wa)}.b-er{background:#7f1d1d;color:var(--er)}
+.two{display:grid;gap:12px;grid-template-columns:2fr 1fr}
+@media(max-width:800px){.two{grid-template-columns:1fr}}
+.chart{position:relative;height:280px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mu);font-weight:600}
+.err{color:var(--er);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Factory Dashboard</h1>
+  <div class="ctl">
+    <label>Range
+      <select id="range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="0">All data</option></select>
+    </label>
+    <button id="reload">Refresh</button>
+    <span id="upd"></span>
+  </div>
+</header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+
+<script>
+// ---------- CONFIG: add a machine by adding one entry ----------
+// sheetId: Google Sheet ID. tab: sheet tab name (empty = first tab).
+const MACHINES = [
+  { id: 'PM00201', label: 'PM00201 - Counter', sheetId: '1e4YvwDK0_pvIe3IR9KXaFdZ2_lroyaBia7IL8PsRP08', tab: '',
+    map: r => ({ date: pd(r['Timestamp']), shift: r['Shift'], operator: r['Operator Name'], job: r['Running Job'],
+                 output: num(r['Counter (pcs)']), run: sec(r['Run Duration']), status: r['Status'] }) },
+  { id: 'PM00134', label: 'PM00134 - Die Cutting', sheetId: '1pR2wS4jttdUmeE8JGp5_6ayvWiqYNtVr4SvWP5-BVsk', tab: '',
+    map: r => ({ date: pd(r['Date']), shift: r['Shift'], operator: r['Operator Name'], job: r['Work Order No.'],
+                 output: num(r['Cutting Qty (Pcs)']), run: sec(r['Run Duration']), status: r['Status'] }) },
+  { id: 'PM00098', label: 'PM00098 - Cut & Fold', sheetId: '1WMskS9-O-P5u0MajVD_lsduy0BwCljrSv1sUa-D777k', tab: '',
+    map: r => ({ date: pd(r['Date']), shift: r['Shift'], operator: '', job: '',
+                 output: num(r['Cutting Qty']), run: sec(r['Run Time']), status: '' }) }
+];
+const REFRESH_MS = 60000;
+
+// ---------- helpers ----------
+const MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+const p2 = n => String(n).padStart(2, '0');
+function pd(s) {
+  s = (s || '').trim();
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return `${m[3]}-${p2(m[2])}-${p2(m[1])}`;
+  m = s.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{2,4})/);
+  if (m && MON[m[2].toLowerCase()]) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    return `${y}-${p2(MON[m[2].toLowerCase()])}-${p2(m[1])}`;
+  }
+  return null;
+}
+const num = s => { const n = parseFloat(String(s || '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
+function sec(s) { const m = String(s || '').match(/^(\d+):(\d+):(\d+)/); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0; }
+const fN = n => Math.round(n).toLocaleString('en-US');
+const fH = s => `${Math.floor(s / 3600)}h ${p2(Math.floor(s % 3600 / 60))}m`;
+const fD = k => { const d = new Date(k + 'T00:00:00'); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }); };
+
+function parseCSV(t) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+
+async function load(m) {
+  let url = `https://docs.google.com/spreadsheets/d/${m.sheetId}/gviz/tq?tqx=out:csv`;
+  if (m.tab) url += `&sheet=${encodeURIComponent(m.tab)}`;
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const rows = parseCSV(await res.text());
+  const head = rows[0].map(h => h.trim());
+  m.rows = rows.slice(1)
+    .map(r => { const o = {}; head.forEach((h, i) => o[h] = r[i]); return m.map(o); })
+    .filter(r => r.date);
+}
+
+// ---------- state & rendering ----------
+let tab = 'overview', charts = [];
+const $ = id => document.getElementById(id);
+const killCharts = () => { charts.forEach(c => c.destroy()); charts = []; };
+
+function filtered(m) {
+  const days = +$('range').value;
+  if (!m.rows || !m.rows.length) return [];
+  if (!days) return m.rows;
+  const last = m.rows.reduce((a, r) => r.date > a ? r.date : a, '');
+  const cut = new Date(last + 'T00:00:00'); cut.setDate(cut.getDate() - days + 1);
+  const ck = `${cut.getFullYear()}-${p2(cut.getMonth() + 1)}-${p2(cut.getDate())}`;
+  return m.rows.filter(r => r.date >= ck);
+}
+const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
+const byDay = rows => { const o = {}; rows.forEach(r => o[r.date] = (o[r.date] || 0) + r.output); return o; };
+function statusBadge(s) {
+  if (!s) return '';
+  const c = /ACHIEVED/i.test(s) ? 'b-ok' : /RUNNING/i.test(s) ? 'b-wa' : /IDLE|STOP|ERR/i.test(s) ? 'b-er' : '';
+  return `<span class="badge ${c}">${s}</span>`;
+}
+
+function renderTabs() {
+  const items = [{ id: 'overview', label: 'Overview' }, ...MACHINES];
+  $('tabs').innerHTML = items.map(t => `<button data-t="${t.id}" class="${t.id === tab ? 'on' : ''}">${t.label}</button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+}
+
+function render() {
+  killCharts(); renderTabs();
+  tab === 'overview' ? renderOverview() : renderMachine(MACHINES.find(m => m.id === tab));
+}
+
+function renderOverview() {
+  const cards = MACHINES.map(m => {
+    if (m.error) return `<div class="card click" data-t="${m.id}"><h3>${m.label}</h3><div class="err">Load failed: ${m.error}</div></div>`;
+    const r = filtered(m), last = r[r.length - 1];
+    return `<div class="card click" data-t="${m.id}"><h3>${m.label}</h3>
+      <div class="k">Output (pcs)</div><div class="v">${fN(sum(r, x => x.output))}</div>
+      <div class="row"><span class="k">Run time</span><span>${fH(sum(r, x => x.run))}</span></div>
+      <div class="row"><span class="k">Records</span><span>${r.length}</span></div>
+      <div class="row"><span class="k">Last data</span><span>${last ? fD(last.date) : '-'}</span></div>
+      <div class="row"><span class="k">Last status</span><span>${last ? statusBadge(last.status) : ''}</span></div></div>`;
+  }).join('');
+  $('view').innerHTML = `<div class="grid">${cards}</div>
+    <div class="card"><h3>Daily output by machine (pcs)</h3><div class="chart"><canvas id="c1"></canvas></div></div>`;
+  $('view').querySelectorAll('.click').forEach(c => c.onclick = () => { tab = c.dataset.t; render(); });
+
+  const days = {}; const per = MACHINES.map(m => { const d = byDay(filtered(m)); Object.keys(d).forEach(k => days[k] = 1); return d; });
+  const labels = Object.keys(days).sort();
+  const colors = ['#38bdf8', '#4ade80', '#fbbf24'];
+  charts.push(new Chart($('c1'), {
+    type: 'line',
+    data: { labels: labels.map(fD), datasets: MACHINES.map((m, i) => ({
+      label: m.id, data: labels.map(k => per[i][k] ?? null), borderColor: colors[i], backgroundColor: colors[i],
+      tension: .25, spanGaps: true, pointRadius: 2 })) },
+    options: chartOpts()
+  }));
+}
+
+function renderMachine(m) {
+  if (m.error) { $('view').innerHTML = `<div class="card err">Load failed: ${m.error}</div>`; return; }
+  const r = filtered(m);
+  const days = byDay(r), keys = Object.keys(days).sort();
+  const shifts = {}; r.forEach(x => { const s = x.shift || 'n/a'; shifts[s] = (shifts[s] || 0) + x.output; });
+  const stat = {}; r.forEach(x => { if (x.status) stat[x.status] = (stat[x.status] || 0) + 1; });
+  const total = sum(r, x => x.output), run = sum(r, x => x.run);
+  const kpi = (k, v) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+  const cols = [['date', 'Date'], ['shift', 'Shift'], ['operator', 'Operator'], ['job', 'Job'], ['output', 'Output'], ['run', 'Run time'], ['status', 'Status']]
+    .filter(([k]) => r.some(x => x[k]));
+  const recent = r.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).slice(-15).reverse();
+  const cell = (x, k) => k === 'output' ? fN(x.output) : k === 'run' ? fH(x.run) : k === 'status' ? statusBadge(x.status) : k === 'date' ? fD(x.date) : (x[k] || '');
+  $('view').innerHTML = `
+    <div class="grid">${kpi('Total output (pcs)', fN(total))}${kpi('Run time', fH(run))}${kpi('Records', r.length)}
+      ${kpi('Avg output / day', keys.length ? fN(total / keys.length) : '-')}</div>
+    <div class="two">
+      <div class="card"><h3>Daily output (pcs)</h3><div class="chart"><canvas id="c1"></canvas></div></div>
+      <div class="card"><h3>Output by shift</h3><div class="chart"><canvas id="c2"></canvas></div></div>
+    </div>
+    ${Object.keys(stat).length ? `<div class="card" style="margin-top:12px"><h3>Status count</h3>${Object.entries(stat).map(([k, v]) => `${statusBadge(k)} ${v} &nbsp;`).join('')}</div>` : ''}
+    <div class="card tw" style="margin-top:12px"><h3>Recent records</h3>
+      <table><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead>
+      <tbody>${recent.map(x => `<tr>${cols.map(([k]) => `<td>${cell(x, k)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  charts.push(new Chart($('c1'), {
+    type: 'bar',
+    data: { labels: keys.map(fD), datasets: [{ label: 'Output', data: keys.map(k => days[k]), backgroundColor: '#38bdf8' }] },
+    options: chartOpts()
+  }));
+  charts.push(new Chart($('c2'), {
+    type: 'doughnut',
+    data: { labels: Object.keys(shifts), datasets: [{ data: Object.values(shifts), backgroundColor: ['#38bdf8', '#4ade80', '#fbbf24', '#f87171'], borderWidth: 0 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: '#e2e8f0' } } } }
+  }));
+}
+
+function chartOpts() {
+  return { maintainAspectRatio: false,
+    plugins: { legend: { labels: { color: '#e2e8f0' } } },
+    scales: { x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }, y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } } } };
+}
+
+async function refresh() {
+  $('upd').textContent = 'Loading...';
+  await Promise.all(MACHINES.map(async m => {
+    try { await load(m); m.error = null; } catch (e) { m.error = e.message; }
+  }));
+  $('upd').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB');
+  render();
+}
+$('range').onchange = render;
+$('reload').onclick = refresh;
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
