@@ -699,6 +699,8 @@
   .dm-note { font-size: 12px; color: var(--text-dim); background: var(--surface2); border: 1px dashed var(--border); border-radius: 10px; padding: 10px 12px; line-height: 1.6; }
   .dm-note b { color: var(--text); }
   .dm-tw { overflow-x: auto; }
+  .dash-xl { background: rgba(var(--green-rgb),.12); color: var(--green); border: 1px solid var(--green); border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .dash-xl:hover { background: var(--green); color: #fff; }
   .machine-id { font-size: 17px; }
   .card-header { gap: 10px; }
   .status-badge { white-space: nowrap; }
@@ -708,6 +710,7 @@
   try { var _t = localStorage.getItem('dash-theme'); if (_t) document.documentElement.setAttribute('data-theme', _t); } catch(e) {}
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -776,7 +779,10 @@
           <div class="brand-sub">Production vs Target · Hour to Year</div>
         </div>
       </div>
-      <button class="sum-close" onclick="closeAnalyticsHub()">✕</button>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="dash-xl" onclick="exportDashExcel()" title="Download this view as an Excel file">⬇ Excel</button>
+        <button class="sum-close" onclick="closeAnalyticsHub()">✕</button>
+      </div>
     </div>
 
     <div class="sum-tabs" id="dash-tabs"></div>
@@ -1501,6 +1507,44 @@ function periodInfo(p) {
   return { a: +a, b: +b, bk: bk.filter(x => x.s <= +now), label, sub, kind, now: +now };
 }
 
+let _dd = null;
+// Download the currently selected Dashboard tab as an Excel file
+function exportDashExcel() {
+  if (typeof XLSX === 'undefined') { alert('Excel library could not load. Check the internet connection and try again.'); return; }
+  if (!_dd) return;
+  const { P, M } = _dd, r1 = n => Math.round((n || 0) * 10) / 10, hr = s => Math.round(s / 36) / 100;
+  const tab = PER.find(x => x[0] === _dp)[1];
+  const wb = XLSX.utils.book_new();
+  const add = (name, rows, widths) => {
+    const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  add('Summary', [
+    [`Dashboard - ${tab}`, P.label], ['Exported', new Date().toLocaleString('en-GB')], [],
+    ['Machine', 'Unit', 'Target / hr', 'Output', 'Target for run time', 'Performance %', 'Run time (h)', 'Availability %', 'Output per run-hr'],
+    ...M.map(m => [nameOf(m.mid), m.T.unit, m.T.rate, Math.round(m.g.out), Math.round(m.target), m.perf == null ? '' : r1(m.perf), hr(m.g.run), r1(m.avail), Math.round(m.rate)])
+  ], [30, 8, 12, 12, 20, 14, 12, 14, 16]);
+  const sh = [['Machine', 'Shift', 'Unit', 'Output', 'Run time (h)', 'Output per run-hr', 'Target for run time', 'Performance %']];
+  M.forEach(m => Object.entries(m.g.sh).sort().forEach(([s, z]) => {
+    const t = m.T.rate * z.run / 3600;
+    sh.push([nameOf(m.mid), s, m.T.unit, Math.round(z.out), hr(z.run), z.run > 0 ? Math.round(z.out / (z.run / 3600)) : '', Math.round(t), t > 0 ? r1(z.out / t * 100) : '']);
+  }));
+  add('Shift Production', sh, [30, 10, 8, 12, 14, 18, 20, 14]);
+  const tr = [['Period', 'From', ...M.flatMap(m => [`${m.mid} Output (${m.T.unit})`, `${m.mid} Target @ run time`, `${m.mid} Performance %`])]];
+  P.bk.forEach((k, i) => tr.push([k.l, new Date(k.s).toLocaleString('en-GB'), ...M.flatMap(m => {
+    const x = m.series[i]; return [Math.round(x.out), Math.round(x.tgt), x.tgt > 0 ? r1(x.out / x.tgt * 100) : ''];
+  })]));
+  add('Trend', tr, [12, 20, ...M.flatMap(() => [20, 22, 20])]);
+  const rec = [];
+  MACHINES.forEach(mid => (allRows[mid] || []).forEach(r => { const t = new Date(r[C.timestamp]).getTime(); if (t >= P.a && t < P.b) rec.push({ mid, r, t }); }));
+  rec.sort((x, y) => y.t - x.t);
+  add('Records', [['Date', 'Time', 'Machine', 'Operator', 'Shift', 'Job / Work Order', 'Output', 'Unit', 'Run Duration', 'Status'],
+    ...rec.map(({ mid, r }) => [formatDate(r[C.timestamp]), formatTime(r[C.timestamp]), mid, r[C.operator] || '', shiftName(r[C.shift]), r[C.job] || '', Math.round(outOf(mid, r)), TARGETS[mid].unit, formatDuration(r[C.runDuration]), r[C.status] || ''])
+  ], [16, 12, 10, 16, 8, 18, 10, 8, 14, 18]);
+  const d = new Date();
+  XLSX.writeFile(wb, `Dashboard_${_dp}_${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.xlsx`);
+}
+
 function openAnalyticsHub(tab) {
   document.getElementById('analytics-hub-overlay').classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -1524,6 +1568,7 @@ function renderDash() {
       rate: g.run > 0 ? g.out / (g.run / 3600) : 0, avail: Math.min(100, g.run / 3600 / elapsedH * 100),
       series: P.bk.map(k => { const x = agg(mid, k.s, k.e); return { out: x.out, run: x.run, tgt: T.rate * x.run / 3600 }; }) };
   });
+  _dd = { P, M };
   const withData = M.filter(m => m.perf != null);
   const avgPerf = withData.length ? withData.reduce((s, m) => s + m.perf, 0) / withData.length : null;
   const best = withData.slice().sort((x, y) => y.perf - x.perf)[0];
