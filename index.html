@@ -821,7 +821,8 @@ const MACHINE_CFG = {
              sheetId: '1pR2wS4jttdUmeE8JGp5_6ayvWiqYNtVr4SvWP5-BVsk', tab: '',
              speedMax: 2000, speedLabel: 'Avg Speed' },
   PM00098: { title: 'Cut & Fold M/C - PM00098', kind: 'cutfold',
-             sheetId: '1WMskS9-O-P5u0MajVD_lsduy0BwCljrSv1sUa-D777k', tab: '' }
+             sheetId: '1WMskS9-O-P5u0MajVD_lsduy0BwCljrSv1sUa-D777k', tab: '',
+             speedMax: 50, speedLabel: 'Machine Speed' }
 };
 const MACHINES = ['PM00201', 'PM00134', 'PM00098'];
 const nameOf = mid => (MACHINE_CFG[mid] || {}).title || mid;
@@ -835,9 +836,9 @@ const C = {
   speed:14, runDuration:15, status:16,
   L1:17,L2:18,L3:19,L4:20,L5:21,L6:22,L7:23,L8:24,L9:25,L10:26,
   L11:27,L12:28,L13:29,L14:30,L15:31,L16:32,L17:33,L18:34,
-  D1:35,D2:36,D3:37, setup:38, dieCat:39
+  D1:35,D2:36,D3:37, setup:38, dieCat:39, perHr:40
 };
-const ROW_LEN = 40;
+const ROW_LEN = 41;
 
 const LOSS_CODES = ['L1','L2','L3','L4','L5','L6','L7','L8','L9','L10','L11','L12','L13','L14','L15','L16','L17','L18','D1','D2','D3'];
 const LOSS_DIECUT = LOSS_CODES.filter(c => !/^L1[5-8]$/.test(c));
@@ -950,8 +951,10 @@ const NORMALIZERS = {
     a[C.timestamp] = isoFrom(o['Date'], o['Update Time']);
     a[C.machine] = o['Machine ID']; a[C.shift] = o['Shift']; a[C.runDuration] = o['Run Time'];
     a[C.counterPcs] = o['Cutting Qty'];
-    // this sheet has no status column: derive it from the shift quantity
-    a[C.status] = (parseInt(String(o['Cutting Qty'] || '').replace(/,/g, '')) || 0) > 0 ? 'SHIFT LOGGED' : 'NO OUTPUT';
+    a[C.speed] = o['Machine Speed']; a[C.perHr] = o['Per Hours Cutting Qty'];
+    // live status comes from the M/C Status column; older rows without it fall back to the shift quantity
+    a[C.status] = (o['M/C Status'] || '').trim() ||
+      ((parseInt(String(o['Cutting Qty'] || '').replace(/,/g, '')) || 0) > 0 ? 'SHIFT LOGGED' : 'NO OUTPUT');
     return a;
   }
 };
@@ -1119,6 +1122,7 @@ function renderCard(mid, row) {
   const rawStatus = row ? String(row[C.status] || '').toUpperCase() : '';
   if (rawStatus === 'SHIFT LOGGED') badgeText = 'Shift Logged';
   if (rawStatus === 'NO OUTPUT') badgeText = 'No Output';
+  if (/STOP/.test(rawStatus)) badgeText = 'Stopped';
 
   const v = (idx) => (row && row[idx] !== undefined && row[idx] !== '') ? row[idx] : '–';
   const pct = row ? Math.round((parseFloat(row[C.progress]) || 0) * 100) : 0;
@@ -1190,7 +1194,28 @@ function renderCard(mid, row) {
       </div>`;
   }
 
-  const progressHTML = kind === 'cutfold' ? '' : `
+  const perHrNow = row ? (parseFloat(String(row[C.perHr]).replace(/,/g, '')) || 0) : 0;
+  const perHrPct = Math.round(perHrNow / TARGETS[mid].rate * 100);
+  const progressHTML = kind === 'cutfold' ? `
+      <div class="progress-wrap">
+        <div class="progress-label">
+          <span style="${dim}">Per Hour vs Target (${TARGETS[mid].rate.toLocaleString()})</span>
+          <span style="color:var(--green);font-weight:600">${perHrNow ? perHrPct + '%' : '–'}</span>
+        </div>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" style="width:${Math.min(perHrPct, 100)}%"></div>
+        </div>
+      </div>
+      <div class="gauge-row">
+        <div class="gauge-mini">
+          <canvas id="g-speed-${mid}" width="100" height="60"></canvas>
+          <div class="g-label">${cfg.speedLabel}</div>
+        </div>
+        <div class="gauge-mini">
+          <canvas id="g-perhr-${mid}" width="100" height="60"></canvas>
+          <div class="g-label">Per Hour Qty</div>
+        </div>
+      </div>` : `
       <div class="progress-wrap">
         <div class="progress-label">
           <span style="${dim}">Progress</span>
@@ -1276,6 +1301,11 @@ function renderDashboard() {
     const csProg  = document.getElementById(`g-prog-${mid}`);
     if (csSpeed) drawGauge(csSpeed, speed, MACHINE_CFG[mid].speedMax || 50, cssVar('--accent'));
     if (csProg)  drawGauge(csProg,  pct,  100, cssVar('--green'));
+    const csPer = document.getElementById(`g-perhr-${mid}`);
+    if (csPer) {
+      const ph = row ? (parseFloat(String(row[C.perHr]).replace(/,/g, '')) || 0) : 0;
+      drawGauge(csPer, ph, Math.max(TARGETS[mid].rate * 1.5, ph), cssVar('--green'));
+    }
   }
 }
 
@@ -1318,7 +1348,8 @@ const COLS = {
   ],
   cutfold: [
     ['Date', r => formatDate(r[C.timestamp])], ['Update Time', r => formatTime(r[C.timestamp])],
-    ['Shift', C.shift], ['Machine ID', C.machine], ['Run Time', dur(C.runDuration)], ['Cutting Qty', C.counterPcs]
+    ['Shift', C.shift], ['Machine ID', C.machine], ['Run Time', dur(C.runDuration)], ['Cutting Qty', C.counterPcs],
+    ['Per Hour Cutting Qty', C.perHr], ['Machine Speed', C.speed], ['M/C Status', C.status]
   ]
 };
 // columns shared by every machine (used for the combined download)
