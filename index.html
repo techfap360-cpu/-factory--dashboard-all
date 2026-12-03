@@ -872,9 +872,9 @@ function setTheme(t) {
 function updateClock() {
   const now = new Date();
   document.getElementById('clock-date').textContent =
-    now.toLocaleDateString('en-GB', {day:'2-digit', month:'long', year:'numeric'});
+    now.toLocaleDateString('en-GB', {day:'2-digit', month:'long', year:'numeric', timeZone:'Asia/Dhaka'});
   document.getElementById('clock').textContent =
-    now.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:true});
+    now.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:true, timeZone:'Asia/Dhaka'});
 }
 setInterval(updateClock, 1000); updateClock();
 
@@ -912,7 +912,7 @@ function isoFrom(dateStr, timeStr) {
     hh = +m[1]; mi = +m[2]; ss = +(m[3] || 0);
     if (m[4]) { const pm = /p/i.test(m[4]); if (pm && hh < 12) hh += 12; if (!pm && hh === 12) hh = 0; }
   }
-  return `${y}-${p2(mo)}-${p2(d)}T${p2(hh)}:${p2(mi)}:${p2(ss)}`;
+  return `${y}-${p2(mo)}-${p2(d)}T${p2(hh)}:${p2(mi)}:${p2(ss)}+06:00`;
 }
 function pctFrac(s) {
   const t = String(s || '').trim();
@@ -994,7 +994,7 @@ async function fetchAll() {
 
   renderDashboard();
   buildSegments();
-  const t = new Date().toLocaleTimeString('en-GB');
+  const t = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka' });
   document.getElementById('sync-text').textContent =
     errors.length ? `Errors (${t})` : `Updated ${t}`;
   document.querySelector('.sync-dot').style.background =
@@ -1176,11 +1176,9 @@ function renderCard(mid, row) {
   } else {
     // Cut & Fold: shift based report
     const rows = allRows[mid] || [];
-    const now = new Date();
-    const sameDay = r => { const d = new Date(r[C.timestamp]); return d.getFullYear()===now.getFullYear() && d.getMonth()===now.getMonth() && d.getDate()===now.getDate(); };
-    const sameMonth = r => { const d = new Date(r[C.timestamp]); return d.getFullYear()===now.getFullYear() && d.getMonth()===now.getMonth(); };
-    const todayQty = rows.filter(sameDay).reduce((s, r) => s + pcsOf(mid, r), 0);
-    const monthRows = rows.filter(sameMonth);
+    const inP = P => r => { const t = new Date(r[C.timestamp]).getTime(); return t >= P.a && t < P.b; };
+    const todayQty = rows.filter(inP(periodInfo('day'))).reduce((s, r) => s + pcsOf(mid, r), 0);
+    const monthRows = rows.filter(inP(periodInfo('month')));
     const monthQty = monthRows.reduce((s, r) => s + pcsOf(mid, r), 0);
     const avgQty = monthRows.length ? Math.round(monthQty / monthRows.length) : 0;
     bodyHTML = `
@@ -1314,14 +1312,14 @@ function formatDate(val) {
   if (val === undefined || val === null || val === '') return '';
   const d = new Date(val);
   if (isNaN(d.getTime())) return String(val);
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
 }
 
 function formatTime(val) {
   if (val === undefined || val === null || val === '') return '';
   const d = new Date(val);
   if (isNaN(d.getTime())) return String(val);
-  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Dhaka' });
 }
 
 // column spec: [label, index | function(row)]
@@ -1505,37 +1503,48 @@ function agg(mid, a, b, byShift) {
   return { out, run, sh };
 }
 
+const BD = 6 * 36e5;      // Bangladesh time = UTC+6 (no daylight saving)
+const DAY_START = 6;       // production day runs 6:00 AM to 6:00 AM
+const bdMake = (y, mo, d, h = 0, mi = 0) => Date.UTC(y, mo, d, h, mi) - BD;
+const bdFmt = (t, o) => new Date(t).toLocaleDateString('en-GB', { ...o, timeZone: 'Asia/Dhaka' });
+const bdH = t => new Date(t + BD).getUTCHours();
+const hLab = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+
 function periodInfo(p) {
-  const now = new Date(), y = now.getFullYear(), mo = now.getMonth(), d = now.getDate(), H = now.getHours();
-  const L = (dt, o) => dt.toLocaleDateString('en-GB', o), bk = [];
-  const add = (s, e, l) => bk.push({ s: +s, e: +e, l });
+  const nowT = Date.now(), S = DAY_START, DAY = 864e5, bk = [];
+  const base = new Date(nowT + BD - S * 36e5);   // shifted so a production day behaves like a calendar day
+  const y = base.getUTCFullYear(), mo = base.getUTCMonth(), d = base.getUTCDate();
+  const add = (s, e, l) => bk.push({ s, e, l });
   let a, b, label, sub, kind;
   if (p === 'hour') {
-    a = new Date(y, mo, d, H); b = new Date(+a + 36e5);
-    label = `${p2(H)}:00 – ${p2((H + 1) % 24)}:00`; sub = L(a, { day: 'numeric', month: 'long', year: 'numeric' }); kind = '10-minute';
-    for (let i = 0; i < 6; i++) { const s = new Date(+a + i * 6e5); add(s, +s + 6e5, `${p2(s.getHours())}:${p2(s.getMinutes())}`); }
+    a = Math.floor((nowT + BD) / 36e5) * 36e5 - BD; b = a + 36e5;
+    const h = bdH(a);
+    label = `${hLab(h)} – ${hLab((h + 1) % 24)}`; sub = bdFmt(a, { day: 'numeric', month: 'long', year: 'numeric' }); kind = '10-minute';
+    for (let i = 0; i < 6; i++) add(a + i * 6e5, a + (i + 1) * 6e5, `${h % 12 || 12}:${p2(i * 10)} ${h < 12 ? 'AM' : 'PM'}`);
   } else if (p === 'day') {
-    a = new Date(y, mo, d); b = new Date(y, mo, d + 1);
-    label = L(a, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); sub = '00:00 – 24:00'; kind = 'Hourly';
-    for (let i = 0; i < 24; i++) add(new Date(y, mo, d, i), new Date(y, mo, d, i + 1), p2(i) + 'h');
+    a = bdMake(y, mo, d, S); b = a + DAY;
+    label = bdFmt(a, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    sub = `Production day: ${hLab(S)} to ${hLab(S)} next day · Day + Night shift`; kind = 'Hourly';
+    for (let i = 0; i < 24; i++) add(a + i * 36e5, a + (i + 1) * 36e5, hLab(bdH(a + i * 36e5)));
   } else if (p === 'week') {
-    const off = (now.getDay() + 1) % 7;   // week runs Saturday to Friday
-    a = new Date(y, mo, d - off); b = new Date(y, mo, d - off + 7);
-    label = `${L(a, { day: 'numeric', month: 'short' })} – ${L(new Date(+b - 1), { day: 'numeric', month: 'short', year: 'numeric' })}`; sub = 'Saturday to Friday'; kind = 'Daily';
-    for (let i = 0; i < 7; i++) { const s = new Date(y, mo, d - off + i); add(s, new Date(y, mo, d - off + i + 1), L(s, { weekday: 'short', day: 'numeric' })); }
+    const off = (base.getUTCDay() + 1) % 7;   // week runs Saturday to Friday
+    a = bdMake(y, mo, d - off, S); b = a + 7 * DAY;
+    label = `${bdFmt(a, { day: 'numeric', month: 'short' })} – ${bdFmt(b - DAY, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    sub = `Saturday to Friday · each day ${hLab(S)} to ${hLab(S)}`; kind = 'Daily';
+    for (let i = 0; i < 7; i++) add(a + i * DAY, a + (i + 1) * DAY, bdFmt(a + i * DAY, { weekday: 'short', day: 'numeric' }));
   } else if (p === 'month') {
-    a = new Date(y, mo, 1); b = new Date(y, mo + 1, 1);
-    label = L(a, { month: 'long', year: 'numeric' }); sub = 'Day by day'; kind = 'Daily';
-    for (let i = 1; i <= new Date(y, mo + 1, 0).getDate(); i++) add(new Date(y, mo, i), new Date(y, mo, i + 1), String(i));
+    a = bdMake(y, mo, 1, S); b = bdMake(y, mo + 1, 1, S);
+    label = bdFmt(a, { month: 'long', year: 'numeric' }); sub = `Day by day · each day ${hLab(S)} to ${hLab(S)}`; kind = 'Daily';
+    for (let i = 1; i <= new Date(Date.UTC(y, mo + 1, 0)).getUTCDate(); i++) add(bdMake(y, mo, i, S), bdMake(y, mo, i + 1, S), String(i));
   } else if (p === 'quarter') {
-    const q = Math.floor(mo / 3); a = new Date(y, q * 3, 1); b = new Date(y, q * 3 + 3, 1);
-    label = `Q${q + 1} ${y}`; sub = L(a, { month: 'long' }) + ' – ' + L(new Date(+b - 1), { month: 'long' }); kind = 'Weekly';
-    for (let s = +a; s < +b; s += 6048e5) add(s, Math.min(s + 6048e5, +b), L(new Date(s), { day: 'numeric', month: 'short' }));
+    const q = Math.floor(mo / 3); a = bdMake(y, q * 3, 1, S); b = bdMake(y, q * 3 + 3, 1, S);
+    label = `Q${q + 1} ${y}`; sub = bdFmt(a, { month: 'long' }) + ' – ' + bdFmt(b - DAY, { month: 'long' }); kind = 'Weekly';
+    for (let s = a; s < b; s += 7 * DAY) add(s, Math.min(s + 7 * DAY, b), bdFmt(s, { day: 'numeric', month: 'short' }));
   } else {
-    a = new Date(y, 0, 1); b = new Date(y + 1, 0, 1); label = String(y); sub = 'Month by month'; kind = 'Monthly';
-    for (let i = 0; i < 12; i++) add(new Date(y, i, 1), new Date(y, i + 1, 1), L(new Date(y, i, 1), { month: 'short' }));
+    a = bdMake(y, 0, 1, S); b = bdMake(y + 1, 0, 1, S); label = String(y); sub = 'Month by month'; kind = 'Monthly';
+    for (let i = 0; i < 12; i++) add(bdMake(y, i, 1, S), bdMake(y, i + 1, 1, S), bdFmt(bdMake(y, i, 1, S), { month: 'short' }));
   }
-  return { a: +a, b: +b, bk: bk.filter(x => x.s <= +now), label, sub, kind, now: +now };
+  return { a, b, bk: bk.filter(x => x.s <= nowT), label, sub, kind, now: nowT };
 }
 
 let _dd = null;
@@ -1551,7 +1560,7 @@ function exportDashExcel() {
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
   add('Summary', [
-    [`Dashboard - ${tab}`, P.label], ['Exported', new Date().toLocaleString('en-GB')], [],
+    [`Dashboard - ${tab}`, P.label], ['Exported (Bangladesh time)', new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })], [],
     ['Machine', 'Unit', 'Target / hr', 'Output', 'Target for run time', 'Performance %', 'Run time (h)', 'Availability %', 'Output per run-hr'],
     ...M.map(m => [nameOf(m.mid), m.T.unit, m.T.rate, Math.round(m.g.out), Math.round(m.target), m.perf == null ? '' : r1(m.perf), hr(m.g.run), r1(m.avail), Math.round(m.rate)])
   ], [30, 8, 12, 12, 20, 14, 12, 14, 16]);
@@ -1562,7 +1571,7 @@ function exportDashExcel() {
   }));
   add('Shift Production', sh, [30, 10, 8, 12, 14, 18, 20, 14]);
   const tr = [['Period', 'From', ...M.flatMap(m => [`${m.mid} Output (${m.T.unit})`, `${m.mid} Target @ run time`, `${m.mid} Performance %`])]];
-  P.bk.forEach((k, i) => tr.push([k.l, new Date(k.s).toLocaleString('en-GB'), ...M.flatMap(m => {
+  P.bk.forEach((k, i) => tr.push([k.l, new Date(k.s).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }), ...M.flatMap(m => {
     const x = m.series[i]; return [Math.round(x.out), Math.round(x.tgt), x.tgt > 0 ? r1(x.out / x.tgt * 100) : ''];
   })]));
   add('Trend', tr, [12, 20, ...M.flatMap(() => [20, 22, 20])]);
@@ -1572,8 +1581,8 @@ function exportDashExcel() {
   add('Records', [['Date', 'Time', 'Machine', 'Operator', 'Shift', 'Job / Work Order', 'Output', 'Unit', 'Run Duration', 'Status'],
     ...rec.map(({ mid, r }) => [formatDate(r[C.timestamp]), formatTime(r[C.timestamp]), mid, r[C.operator] || '', shiftName(r[C.shift]), r[C.job] || '', Math.round(outOf(mid, r)), TARGETS[mid].unit, formatDuration(r[C.runDuration]), r[C.status] || ''])
   ], [16, 12, 10, 16, 8, 18, 10, 8, 14, 18]);
-  const d = new Date();
-  XLSX.writeFile(wb, `Dashboard_${_dp}_${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}.xlsx`);
+  const d = new Date(Date.now() + BD);
+  XLSX.writeFile(wb, `Dashboard_${_dp}_${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}.xlsx`);
 }
 
 function openAnalyticsHub(tab) {
@@ -1645,7 +1654,7 @@ function renderDash() {
       rec.slice(0, 10).map(({ mid, r }) => `<tr><td style="color:var(--text-dim)">${formatDate(r[C.timestamp]).replace(/ \d{4}$/, '')} ${formatTime(r[C.timestamp])}</td><td class="mid-cell">${mid}</td><td>${shiftName(r[C.shift])}</td><td>${r[C.job] || '–'}</td><td style="color:var(--accent);font-weight:700">${fN(outOf(mid, r))} ${TARGETS[mid].unit}</td><td>${formatDuration(r[C.runDuration])}</td><td>${r[C.status] || '–'}</td></tr>`).join('') +
       `</tbody></table></div></div>`;
   }
-  h += `<div class="dm-note"><b>How to read this:</b> Target = <b>${MACHINES.map(mid => fN(TARGETS[mid].rate) + ' ' + TARGETS[mid].unit + ' (' + mid + ')').join(' · ')}</b> per run-hour × the time the machine actually ran. <span style="color:var(--green)">Green ≥ 100%</span> · <span style="color:#f5a524">Amber 85–99%</span> · <span style="color:var(--red)">Red &lt; 85%</span>. Availability = run time ÷ clock time of the period.</div>`;
+  h += `<div class="dm-note"><b>How to read this:</b> Target = <b>${MACHINES.map(mid => fN(TARGETS[mid].rate) + ' ' + TARGETS[mid].unit + ' (' + mid + ')').join(' · ')}</b> per run-hour × the time the machine actually ran. <span style="color:var(--green)">Green ≥ 100%</span> · <span style="color:#f5a524">Amber 85–99%</span> · <span style="color:var(--red)">Red &lt; 85%</span>. Availability = run time ÷ clock time of the period. A production day runs 6:00 AM to 6:00 AM (Bangladesh time).</div>`;
   document.getElementById('dash-body').innerHTML = h;
 
   if (total <= 0 || typeof Chart === 'undefined') return;
