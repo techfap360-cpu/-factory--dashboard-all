@@ -942,21 +942,22 @@ function parseCSV(t) {
   return rows;
 }
 
-// date text (+ optional time text) -> local ISO string without timezone, '' if invalid
+// date text (+ optional time text) -> ISO string in Bangladesh time (+06:00), '' if invalid
+// accepts 2026-12-11 01:25:34, 11/12/2026 1:25:34 PM, 11-12-2026, 11 Dec 2026 ...
 function isoFrom(dateStr, timeStr) {
   const ds = String(dateStr || '').trim();
-  let y, mo, d, hh = 0, mi = 0, ss = 0, m;
-  if ((m = ds.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/))) {
-    d = +m[1]; mo = +m[2]; y = +m[3];
-    if (m[4] !== undefined) { hh = +m[4]; mi = +m[5]; ss = +(m[6] || 0); }
-  } else if ((m = ds.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{2,4})/))) {
-    d = +m[1]; mo = MON[m[2].toLowerCase()]; y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
-  } else return '';
-  if (!mo) return '';
-  const ts = String(timeStr || '').trim();
-  if ((m = ts.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?/))) {
-    hh = +m[1]; mi = +m[2]; ss = +(m[3] || 0);
-    if (m[4]) { const pm = /p/i.test(m[4]); if (pm && hh < 12) hh += 12; if (!pm && hh === 12) hh = 0; }
+  let y, mo, d, m;
+  if ((m = ds.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = ds.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/))) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = ds.match(/^(\d{1,2})[\s\-]+([A-Za-z]{3})[a-z]*[\s\-,]+(\d{2,4})/))) { d = +m[1]; mo = MON[m[2].toLowerCase()]; y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; }
+  else return '';
+  if (!mo || mo > 12 || d > 31) return '';
+  const tre = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?/;
+  const t = ds.slice(m[0].length).match(tre) || String(timeStr || '').match(tre);
+  let hh = 0, mi = 0, ss = 0;
+  if (t) {
+    hh = +t[1]; mi = +t[2]; ss = +(t[3] || 0);
+    if (t[4]) { const pm = /p/i.test(t[4]); if (pm && hh < 12) hh += 12; if (!pm && hh === 12) hh = 0; }
   }
   return `${y}-${p2(mo)}-${p2(d)}T${p2(hh)}:${p2(mi)}:${p2(ss)}+06:00`;
 }
@@ -1006,6 +1007,7 @@ const NORMALIZERS = {
 };
 
 // ──────── Fetch one machine ────────
+const LOADINFO = {};   // what was read from each sheet (shown on the card when no data is usable)
 async function fetchMachine(machineId) {
   const cfg = MACHINE_CFG[machineId];
   let url = `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/gviz/tq?tqx=out:csv`;
@@ -1013,13 +1015,20 @@ async function fetchMachine(machineId) {
   const resp = await fetch(url, { cache: 'no-store' });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const table = parseCSV(await resp.text());
-  const head = table[0].map(h => h.trim());
-  const norm = NORMALIZERS[cfg.kind];
-  const rows = table.slice(1).map(r => {
-    const o = {}; head.forEach((h, i) => { o[h] = (r[i] || '').trim(); });
-    return norm(o);
+  const nk = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // the header row may sit below a title banner: find the row that has Machine ID plus a date column
+  let hi = table.slice(0, 25).findIndex(r => { const k = r.map(nk); return k.includes('machineid') && (k.includes('timestamp') || k.includes('date')); });
+  const found = hi >= 0; if (!found) hi = 0;
+  const head = (table[hi] || []).map(h => String(h).trim());
+  const norm = NORMALIZERS[cfg.kind], raw = table.slice(hi + 1);
+  const rows = raw.map(r => {
+    const o = {}; head.forEach((h, i) => { if (!h) return; const v = (r[i] || '').trim(); o[h] = v; o[nk(h)] = v; });
+    // header names are matched ignoring case, spaces and punctuation
+    return norm(new Proxy(o, { get: (t, k) => typeof k === 'string' ? (k in t ? t[k] : t[nk(k)]) : undefined }));
   }).filter(a => a[C.timestamp]);
   rows.sort((x, y) => x[C.timestamp] < y[C.timestamp] ? -1 : x[C.timestamp] > y[C.timestamp] ? 1 : 0);
+  const di = head.findIndex(h => /^(timestamp|date)$/i.test(h));
+  LOADINFO[machineId] = { found, total: raw.length, valid: rows.length, headers: head.filter(Boolean), sample: di >= 0 && raw[0] ? (raw[0][di] || '') : '' };
   return rows;
 }
 
@@ -1033,7 +1042,7 @@ async function fetchAll() {
       allRows[mid] = rows;
       allData[mid] = rows.length ? rows[rows.length - 1] : null;
     } catch (e) {
-      allData[mid] = null;
+      allData[mid] = null; LOADINFO[mid] = { error: e.message };
       errors.push(`${mid}: ${e.message}`);
     }
   }));
@@ -1173,6 +1182,8 @@ function renderCard(mid, row) {
   const v = (idx) => (row && row[idx] !== undefined && row[idx] !== '') ? row[idx] : '–';
   const pct = row ? Math.round((parseFloat(row[C.progress]) || 0) * 100) : 0;
   const progress_pct = Math.min(pct, 100);
+  const li = LOADINFO[mid];
+  const diagHTML = (!row && li) ? `<div style="font-size:11px;line-height:1.5;color:var(--red);padding:6px 0;word-break:break-word">⚠ ${li.error ? 'Load error: ' + li.error : `Sheet read: ${li.valid} usable of ${li.total} rows · header row ${li.found ? 'found' : 'NOT found'} · first date text: "${li.sample || '-'}" · columns: ${li.headers.slice(0, 14).join(', ')}`}</div>` : '';
   const dim = 'color:var(--text-dim)';
   const infoRow = (label, html) => `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${html}</span></div>`;
   const chip = (val, lab, hi) => `<div class="chip${hi ? ' highlight' : ''}"><div class="c-val">${val}</div><div class="c-lab">${lab}</div></div>`;
@@ -1287,7 +1298,7 @@ function renderCard(mid, row) {
       <div class="status-badge ${badgeClass}">${badgeText}</div>
     </div>
     <div class="card-body">
-      ${bodyHTML}
+      ${diagHTML}${bodyHTML}
       ${progressHTML}
       ${wastageHTML}
       <div class="card-download">
