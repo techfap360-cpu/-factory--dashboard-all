@@ -970,16 +970,19 @@ function pctFrac(s) {
 }
 function fillLoss(a, o) { LOSS_CODES.forEach(c => { if (o[c] !== undefined) a[C[c]] = o[c]; }); }
 
+// first non-empty value among several possible column names
+const pick = (o, ...names) => { for (const k of names) { const v = o[k]; if (v !== undefined && v !== '') return v; } return ''; };
+
 const NORMALIZERS = {
   flexo(o) {
     const a = new Array(ROW_LEN).fill('');
-    a[C.timestamp] = isoFrom(o['Timestamp']);
+    a[C.timestamp] = isoFrom(pick(o, 'Timestamp', 'Date Time', 'DateTime', 'Date'), o['Time']);
     a[C.machine] = o['Machine ID']; a[C.operator] = o['Operator Name']; a[C.operatorId] = o['Operator ID'];
     a[C.shift] = o['Shift']; a[C.job] = o['Running Job']; a[C.size] = o['Running Job Size'];
     a[C.length] = o['Length (mm)']; a[C.targetQty] = o['Target Qty']; a[C.extraQty] = o['Extra Qty'];
     a[C.totalTargetQty] = o['Total Target Qty']; a[C.counterM] = o['Counter (m)']; a[C.counterPcs] = o['Counter (pcs)'];
-    a[C.progress] = pctFrac(o['Progress']); a[C.speed] = o['Machine Avg Speed']; a[C.runDuration] = o['Run Duration'];
-    a[C.status] = o['Status']; fillLoss(a, o);
+    a[C.progress] = pctFrac(pick(o, 'Progress', 'Progress %', 'Achievement %')); a[C.speed] = pick(o, 'Machine Avg Speed', 'Avg Speed', 'Machine Speed', 'Speed'); a[C.runDuration] = pick(o, 'Run Duration', 'Run Time', 'Duration');
+    a[C.status] = pick(o, 'Status', 'M/C Status', 'Machine Status'); fillLoss(a, o);
     return a;
   },
   diecut(o) {
@@ -989,8 +992,8 @@ const NORMALIZERS = {
     a[C.shift] = o['Shift']; a[C.job] = o['Work Order No.']; a[C.size] = o['Process'];
     a[C.length] = o['UPS']; a[C.targetQty] = o['Target Cutting Sheets']; a[C.extraQty] = o['Extra Qty'];
     a[C.totalTargetQty] = o['Total Target Sheets']; a[C.counterM] = o['Cutting Sheets']; a[C.counterPcs] = o['Cutting Qty (Pcs)'];
-    a[C.progress] = pctFrac(o['Progress']); a[C.speed] = o['Machine Avg Speed']; a[C.runDuration] = o['Run Duration'];
-    a[C.status] = o['Status']; a[C.setup] = o['Setup Time (Min)']; a[C.dieCat] = o['Die Category']; fillLoss(a, o);
+    a[C.progress] = pctFrac(pick(o, 'Progress', 'Progress %', 'Achievement %')); a[C.speed] = pick(o, 'Machine Avg Speed', 'Avg Speed', 'Machine Speed', 'Speed'); a[C.runDuration] = pick(o, 'Run Duration', 'Run Time', 'Duration');
+    a[C.status] = pick(o, 'Status', 'M/C Status', 'Machine Status'); a[C.setup] = o['Setup Time (Min)']; a[C.dieCat] = o['Die Category']; fillLoss(a, o);
     return a;
   },
   cutfold(o) {
@@ -1183,7 +1186,7 @@ function renderCard(mid, row) {
   const pct = row ? Math.round((parseFloat(row[C.progress]) || 0) * 100) : 0;
   const progress_pct = Math.min(pct, 100);
   const li = LOADINFO[mid];
-  const diagHTML = (!row && li) ? `<div style="font-size:11px;line-height:1.5;color:var(--red);padding:6px 0;word-break:break-word">⚠ ${li.error ? 'Load error: ' + li.error : `Sheet read: ${li.valid} usable of ${li.total} rows · header row ${li.found ? 'found' : 'NOT found'} · first date text: "${li.sample || '-'}" · columns: ${li.headers.slice(0, 14).join(', ')}`}</div>` : '';
+  const diagHTML = (!row && li) ? `<div style="font-size:11px;line-height:1.5;color:var(--red);padding:6px 0;word-break:break-word">⚠ ${li.error ? 'Load error: ' + li.error : `Sheet read: ${li.valid} usable of ${li.total} rows · header row ${li.found ? 'found' : 'NOT found'} · first date text: "${li.sample || '-'}" · columns: ${li.headers.slice(0, 30).join(', ')}`}</div>` : '';
   const dim = 'color:var(--text-dim)';
   const infoRow = (label, html) => `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${html}</span></div>`;
   const chip = (val, lab, hi) => `<div class="chip${hi ? ' highlight' : ''}"><div class="c-val">${val}</div><div class="c-lab">${lab}</div></div>`;
