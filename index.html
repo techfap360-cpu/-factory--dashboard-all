@@ -861,7 +861,7 @@
 // ──────────────────────────────────────────────
 const MACHINE_CFG = {
   PM00201: { title: 'Flexo Printing M/C - PM00201', kind: 'flexo',
-             sheetId: '1e4YvwDK0_pvIe3IR9KXaFdZ2_lroyaBia7IL8PsRP08', tab: '',
+             sheetId: '1e4YvwDK0_pvIe3IR9KXaFdZ2_lroyaBia7IL8PsRP08', tab: 'PM00201',
              speedMax: 50, speedLabel: 'Speed (0–50)' },
   PM00134: { title: 'Die Cutting M/C - PM00134', kind: 'diecut',
              sheetId: '1pR2wS4jttdUmeE8JGp5_6ayvWiqYNtVr4SvWP5-BVsk', tab: '',
@@ -1599,8 +1599,17 @@ function periodInfo(p, sh = 0) {
   return { a, b, bk: bk.filter(x => x.s <= nowT), label, sub, kind, now: nowT };
 }
 
-// Optional: give loss codes real names, e.g. { L1: 'Job change', L2: 'Plate change' }
-const LOSS_NAMES = {};
+// Loss code names per machine (PM00201 names come from its sheet; add PM00134 names here when available)
+const LOSS_NAMES = {
+  PM00201: {
+    L1: 'Job & Size Setup', L2: 'Plate / Cylinder Change', L3: 'Ribbon / Foil Change', L4: 'Fabric Roll Change',
+    L5: 'Ink Replenish & Adjust', L6: 'Proofing & Color Match', L7: 'Quality Check & Inspection', L8: 'Print Registration Tuning',
+    L9: 'Tape Tension Correction', L10: 'Static & Heating Tune', L11: 'Tape Jam / Misalign Clearing', L12: 'Doctor Blade Cleaning',
+    L13: 'Ultrasonic Cutter Clean', L14: 'Curing & Drying Wait', L15: 'Daily Maintenance', L16: 'Operator Break / Shift Handover',
+    L17: 'Material Waiting Stoppage', L18: 'General Operating Loss', D1: 'Mechanical Stoppage', D2: 'Electrical & Sensor Fault', D3: 'Unplanned Maintenance'
+  },
+  PM00134: {}
+};
 
 // loss time per code for rows recorded inside the period
 function lossStats(mid, P) {
@@ -1753,7 +1762,7 @@ function exportDashExcel() {
   })]));
   add('Trend', tr, [12, 20, ...M.flatMap(() => [20, 22, 20])]);
   const ls = [['Machine', 'Loss code', 'Reason', 'Loss time (h)', 'Share of machine loss %']];
-  activeMids().filter(mid => kindOf(mid) !== 'cutfold').forEach(mid => { const L = lossStats(mid, P); L.list.forEach(([c, v]) => ls.push([nameOf(mid), c, LOSS_NAMES[c] || '', hr(v), r1(v / L.tot * 100)])); });
+  activeMids().filter(mid => kindOf(mid) !== 'cutfold').forEach(mid => { const L = lossStats(mid, P); L.list.forEach(([c, v]) => ls.push([nameOf(mid), c, (LOSS_NAMES[mid] || {})[c] || '', hr(v), r1(v / L.tot * 100)])); });
   add('Loss', ls, [30, 10, 24, 14, 22]);
   add('Operators', [['Operator', 'Machine', 'Records', 'Run time (h)', 'Output', 'Per run-hr', 'Performance %'], ...opStats(P).map(g => [g.name, g.mid, g.n, hr(g.run), Math.round(g.out), Math.round(g.rate), r1(g.perf)])], [18, 12, 10, 14, 12, 12, 16]);
   add('Jobs', [['Machine', 'Job', 'Output (pcs)', 'Target (pcs)', 'Done %', 'Run Duration', 'Status', 'Last update'], ...jobStats(P).map(j => [j.mid, j.job, Math.round(j.out), Math.round(j.tgt), j.tgt > 0 ? r1(j.out / j.tgt * 100) : '', formatDuration(j.run), j.status || '', formatDate(j.ts) + ' ' + formatTime(j.ts)])], [12, 18, 14, 14, 10, 14, 18, 24]);
@@ -1878,7 +1887,7 @@ function renderDash() {
       const top = L.list.slice(0, 5), mx = top.length ? top[0][1] : 1;
       return `<div class="dm-cbox"><h4>${nameOf(mid)}</h4>` + (top.length
         ? `<div class="dm-sub" style="margin-bottom:6px">Total loss <b style="color:var(--text)">${fDur(L.tot)}</b> · ${pl.toFixed(0)}% of logged time</div>` +
-          top.map(([c, v]) => `<div class="ls-row"><span class="ls-c">${c}${LOSS_NAMES[c] ? ' · ' + LOSS_NAMES[c] : ''}</span><div class="ls-b"><i style="width:${v / mx * 100}%"></i></div><span class="ls-v">${fDur(v)} · ${(v / L.tot * 100).toFixed(0)}%</span></div>`).join('')
+          top.map(([c, v]) => `<div class="ls-row"><span class="ls-c">${c}${(LOSS_NAMES[mid] || {})[c] ? ' · ' + LOSS_NAMES[mid][c] : ''}</span><div class="ls-b"><i style="width:${v / mx * 100}%"></i></div><span class="ls-v">${fDur(v)} · ${(v / L.tot * 100).toFixed(0)}%</span></div>`).join('')
         : `<div class="dm-sub">No loss recorded in this period</div>`) + `</div>`;
     }).join('') + `</div></div>`;
     const rec = [];
