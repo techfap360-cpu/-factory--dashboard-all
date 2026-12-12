@@ -1226,15 +1226,15 @@ function renderCard(mid, row) {
   if (kind === 'flexo') {
     bodyHTML = `
       ${infoRow('Operator', `${v(C.operator)} <span style="${dim};font-size:12px">#${v(C.operatorId)} · ${v(C.shift)}</span>`)}
-      ${infoRow('Job / Size', `${v(C.job)} <span style="${dim}">/ ${v(C.size)}</span>`)}
+      ${infoRow('Work Order / Size', `${v(C.job)} <span style="${dim}">/ ${v(C.size)}</span>`)}
       ${row && row[C.dieCat] ? infoRow('Label Ref.', row[C.dieCat]) : ''}
       ${row && row[C.setup] ? infoRow('Setup Time', formatDuration(row[C.setup])) : ''}
       ${row && (row[C.procFr] || row[C.procBk]) ? infoRow('Process Fr / BK (C)', `${v(C.procFr)} <span style="${dim}">/</span> ${v(C.procBk)}`) : ''}
       ${infoRow('Length (mm)', v(C.length))}
-      ${infoRow('Run Duration', `<span style="color:var(--blue)">${formatDuration(v(C.runDuration))}</span>`)}
+      ${infoRow('Production Time', `<span style="color:var(--blue)">${formatDuration(v(C.runDuration))}</span>`)}
       <div class="counter-chips">
-        ${chip(v(C.counterPcs), 'Counter (pcs)', true)}${chip(v(C.counterM), 'Counter (m)')}
-        ${chip(v(C.targetQty), 'Base Qty')}${chip(v(C.extraQty), 'Extra Qty')}${chip(v(C.totalTargetQty), 'Total Target')}
+        ${chip(v(C.counterPcs), 'Print Qty', true)}${chip(v(C.counterM), 'Print Mtr')}
+        ${chip(v(C.targetQty), 'Order Qty')}${chip(v(C.extraQty), 'Extra Qty')}${chip(v(C.totalTargetQty), 'Total Target')}
       </div>`;
   } else if (kind === 'diecut') {
     bodyHTML = `
@@ -1402,10 +1402,12 @@ const progCol = r => r[C.progress] === '' ? '' : Math.round((parseFloat(r[C.prog
 const COLS = {
   flexo: [
     ['Date', r => formatDate(r[C.timestamp])], ['Time', r => formatTime(r[C.timestamp])],
-    ['Machine ID', C.machine], ['Operator', C.operator], ['Operator ID', C.operatorId], ['Shift', C.shift],
-    ['Job', C.job], ['Size', C.size], ['Length(mm)', C.length], ['Target Qty', C.targetQty], ['Extra Qty', C.extraQty],
-    ['Total Target Qty', C.totalTargetQty], ['Counter(m)', C.counterM], ['Counter(pcs)', C.counterPcs],
-    ['Progress', progCol], ['Speed(0-50)', C.speed], ['Run Duration', dur(C.runDuration)], ['Status', C.status], ['Label Ref.', C.dieCat], ['Process Fr (C)', C.procFr], ['Process BK (C)', C.procBk], ['Setup Time', dur(C.setup)],
+    ['Machine ID', C.machine], ['Operator Name', C.operator], ['Operator ID', C.operatorId], ['Shift', C.shift],
+    ['Work Order', C.job], ['Label Ref.', C.dieCat], ['Process Fr (C)', C.procFr], ['Process BK (C)', C.procBk],
+    ['Running Job Size', C.size], ['Length (mm)', C.length], ['Order Qty', C.targetQty], ['Extra Qty', C.extraQty],
+    ['Total Target Qty', C.totalTargetQty], ['Print Mtr', C.counterM], ['Print Qty', C.counterPcs],
+    ['Progress', progCol], ['Machine Avg Speed', C.speed], ['Production Time (min)', dur(C.runDuration)],
+    ['Status', C.status], ['Setup Time', dur(C.setup)],
     ...LOSS_CODES.map(c => [c, dur(C[c])])
   ],
   diecut: [
