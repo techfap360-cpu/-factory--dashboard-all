@@ -1025,13 +1025,15 @@ async function fetchMachine(machineId) {
   const head = (table[hi] || []).map(h => String(h).trim());
   const norm = NORMALIZERS[cfg.kind], raw = table.slice(hi + 1);
   const rows = raw.map(r => {
-    const o = {}; head.forEach((h, i) => { if (!h) return; const v = (r[i] || '').trim(); o[h] = v; o[nk(h)] = v; });
+    const o = {}; head.forEach((h, i) => { if (!h) return; const v = (r[i] || '').trim(); const k = nk(h); if (o[h] === undefined || o[h] === '') o[h] = v; if (o[k] === undefined || o[k] === '') o[k] = v; });   // repeated column names: first non-empty value wins
     // header names are matched ignoring case, spaces and punctuation
-    return norm(new Proxy(o, { get: (t, k) => typeof k === 'string' ? (k in t ? t[k] : t[nk(k)]) : undefined }));
+    const a = norm(new Proxy(o, { get: (t, k) => { if (typeof k !== 'string') return undefined; const v = t[k]; return (v !== undefined && v !== '') ? v : (t[nk(k)] !== undefined ? t[nk(k)] : v); } }));
+    a.raw = r;   // keep the untouched sheet row for diagnostics
+    return a;
   }).filter(a => a[C.timestamp]);
   rows.sort((x, y) => x[C.timestamp] < y[C.timestamp] ? -1 : x[C.timestamp] > y[C.timestamp] ? 1 : 0);
   const di = head.findIndex(h => /^(timestamp|date)$/i.test(h));
-  LOADINFO[machineId] = { found, total: raw.length, valid: rows.length, headers: head.filter(Boolean), sample: di >= 0 && raw[0] ? (raw[0][di] || '') : '' };
+  LOADINFO[machineId] = { head, found, total: raw.length, valid: rows.length, headers: head.filter(Boolean), sample: di >= 0 && raw[0] ? (raw[0][di] || '') : '' };
   return rows;
 }
 
@@ -1186,6 +1188,15 @@ function renderCard(mid, row) {
   const pct = row ? Math.round((parseFloat(row[C.progress]) || 0) * 100) : 0;
   const progress_pct = Math.min(pct, 100);
   const li = LOADINFO[mid];
+  let blankHTML = '';
+  if (row && kind !== 'cutfold' && row.raw && li && li.head) {
+    const keys = [['Job', C.job], ['Base Qty', C.targetQty], ['Counter (m)', C.counterM], ['Counter (pcs)', C.counterPcs], ['Run Duration', C.runDuration]];
+    const bl = keys.filter(([, i]) => row[i] === '' || row[i] === undefined).map(k => k[0]);
+    if (bl.length >= 2) {
+      const raw = li.head.map((h, i) => row.raw[i] !== undefined && String(row.raw[i]).trim() !== '' ? `${h}: ${String(row.raw[i]).trim()}` : null).filter(Boolean);
+      blankHTML = `<div style="font-size:10px;line-height:1.5;color:#f5a524;padding:6px 0;word-break:break-word">⚠ Empty in the latest sheet row: ${bl.join(', ')}.<br>Row as read: ${raw.join(' · ')}</div>`;
+    }
+  }
   const diagHTML = (!row && li) ? `<div style="font-size:11px;line-height:1.5;color:var(--red);padding:6px 0;word-break:break-word">⚠ ${li.error ? 'Load error: ' + li.error : `Sheet read: ${li.valid} usable of ${li.total} rows · header row ${li.found ? 'found' : 'NOT found'} · first date text: "${li.sample || '-'}" · columns: ${li.headers.slice(0, 30).join(', ')}`}</div>` : '';
   const dim = 'color:var(--text-dim)';
   const infoRow = (label, html) => `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${html}</span></div>`;
@@ -1301,7 +1312,7 @@ function renderCard(mid, row) {
       <div class="status-badge ${badgeClass}">${badgeText}</div>
     </div>
     <div class="card-body">
-      ${diagHTML}${bodyHTML}
+      ${diagHTML}${blankHTML}${bodyHTML}
       ${progressHTML}
       ${wastageHTML}
       <div class="card-download">
