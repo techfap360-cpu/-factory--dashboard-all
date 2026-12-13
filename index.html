@@ -970,6 +970,11 @@ function pctFrac(s) {
 }
 function fillLoss(a, o) { LOSS_CODES.forEach(c => { if (o[c] !== undefined) a[C[c]] = o[c]; }); }
 
+// Google returns cells as displayed: a quantity cell formatted as a percent ("151000.00%") really holds 1510
+const fixNum = v => {
+  const t = String(v === undefined || v === null ? '' : v).trim();
+  return /^-?[\d,]*\.?\d+%$/.test(t) ? String(+(parseFloat(t.replace(/[,%]/g, '')) / 100).toFixed(6)) : v;
+};
 // first non-empty value among several possible column names
 const pick = (o, ...names) => { for (const k of names) { const v = o[k]; if (v !== undefined && v !== '') return v; } return ''; };
 
@@ -1028,6 +1033,7 @@ async function fetchMachine(machineId) {
     const o = {}; head.forEach((h, i) => { if (!h) return; const v = (r[i] || '').trim(); const k = nk(h); if (o[h] === undefined || o[h] === '') o[h] = v; if (o[k] === undefined || o[k] === '') o[k] = v; });   // repeated column names: first non-empty value wins
     // header names are matched ignoring case, spaces and punctuation
     const a = norm(new Proxy(o, { get: (t, k) => { if (typeof k !== 'string') return undefined; const v = t[k]; return (v !== undefined && v !== '') ? v : (t[nk(k)] !== undefined ? t[nk(k)] : v); } }));
+    [C.length, C.targetQty, C.extraQty, C.totalTargetQty, C.counterM, C.counterPcs].forEach(i => { a[i] = fixNum(a[i]); });
     a.raw = r;   // keep the untouched sheet row for diagnostics
     return a;
   }).filter(a => a[C.timestamp]);
