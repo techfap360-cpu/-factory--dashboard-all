@@ -1579,28 +1579,66 @@ function schedMs(A, B) {
   return total;
 }
 const S_OFF = () => bdMake(1970, 0, 1, DAY_START);
-// shift-report machines (Cut & Fold) post one row per shift: spread it over that shift's window
-function shiftWindow(tsMs, label) {
-  const dd = new Date(tsMs + BD), tod = dd.getUTCHours() * 60 + dd.getUTCMinutes();
-  const y = dd.getUTCFullYear(), mo = dd.getUTCMonth(), d = dd.getUTCDate();
-  if (label === 'Day') return { s: bdMake(y, mo, d, DAY_START), e: bdMake(y, mo, d, SHIFT_SWITCH) };
-  if (label === 'Night') { const x = tod >= SHIFT_SWITCH * 60 ? d : d - 1; return { s: bdMake(y, mo, x, SHIFT_SWITCH), e: bdMake(y, mo, x + 1, DAY_END) }; }
-  return null;
+// Duty hours (Bangladesh time). Normal: Day 8 AM-5 PM, Night 5 PM-2 AM = 8 working hours each (1 h break).
+// Overtime: Day 8 AM-7 PM, Night 7 PM-6 AM = 10 working hours each.
+function dutyWindow(ds, sh, ot) {
+  const H = 36e5;
+  return sh === 'Day' ? { ws: ds, we: ds + (ot ? 11 : 9) * H, H: ot ? 10 : 8 }
+                      : { ws: ds + (ot ? 11 : 9) * H, we: ds + (ot ? 22 : 18) * H, H: ot ? 10 : 8 };
 }
+const PLAN = {};   // PLAN[mid] = [{ ds, sh, ot, ws, we, H }] one entry per shift that has records
+// target / duty hours of a time range: hourly target x working hours, spread evenly over each shift window
+function planStats(mid, a, b, shf = 'all') {
+  const rate = TARGETS[mid].rate; let target = 0, hours = 0, ot = 0;
+  for (const p of PLAN[mid] || []) {
+    if (shf !== 'all' && p.sh !== shf) continue;
+    const o = Math.min(p.we, b) - Math.max(p.ws, a);
+    if (o <= 0) continue;
+    const f = o / (p.we - p.ws);
+    target += rate * p.H * f; hours += p.H * f; if (p.ot) ot += f;
+  }
+  return { target, hours, ot };
+}
+const dutyTxt = ps => ps.hours > 0 ? `${+ps.hours.toFixed(1)} duty hrs${ps.ot > 0.05 ? ' incl. OT' : ''}` : 'no duty recorded';
 
 // Each record = one run interval ending at its timestamp. Output is spread evenly over that interval,
 // so hourly / daily buckets get their fair share.
 function buildSegments() {
-  MACHINES.forEach(mid => {
+  const DAY = 864e5, H = 36e5, off = S_OFF(), dayOf = t => Math.floor((t - off) / DAY) * DAY + off;
+  MACHINES.forEach(mid => { SEG[mid] = []; PLAN[mid] = []; });
+  const ev = {};   // latest record end per machine / production day / shift: evidence of overtime
+  // machines with real job timestamps: output is spread over the run interval that ends at the record time
+  MACHINES.filter(mid => kindOf(mid) !== 'cutfold').forEach(mid => {
+    SEG[mid] = (allRows[mid] || []).map(r => {
+      const e = new Date(r[C.timestamp]).getTime(), run = hmsToSec(String(r[C.runDuration] || '')) * 1000;
+      return { s: e - Math.max(run, 1000), e, run, out: outOf(mid, r), sh: shiftName(r[C.shift]) };
+    }).filter(g => !isNaN(g.e));
+    SEG[mid].forEach(g => {
+      if (g.sh !== 'Day' && g.sh !== 'Night') return;
+      const k = `${mid}|${dayOf(g.e - 1)}|${g.sh}`;
+      ev[k] = Math.max(ev[k] || 0, g.e);
+    });
+  });
+  // overtime when the Day shift still logs after 5:30 PM or the Night shift still logs after 2:30 AM
+  const peerOT = {};
+  Object.entries(ev).forEach(([k, maxEnd]) => {
+    const [mid, ds0, sh] = k.split('|'), ds = +ds0;
+    const ot = sh === 'Day' ? maxEnd > ds + 9.5 * H : maxEnd > ds + 18.5 * H;
+    PLAN[mid].push({ ds, sh, ot, ...dutyWindow(ds, sh, ot) });
+    if (ot) peerOT[`${ds}|${sh}`] = true;
+  });
+  // shift-report machines (Cut & Fold): one row per shift, spread over that shift's duty window;
+  // overtime is taken from the other machines of the same day and shift
+  MACHINES.filter(mid => kindOf(mid) === 'cutfold').forEach(mid => {
+    const seen = {};
     SEG[mid] = (allRows[mid] || []).map(r => {
       const t = new Date(r[C.timestamp]).getTime(), run = hmsToSec(String(r[C.runDuration] || '')) * 1000, sh = shiftName(r[C.shift]);
-      let e = t, s0 = t - Math.max(run, 1000);
-      if (kindOf(mid) === 'cutfold') {
-        const w = shiftWindow(t, sh);
-        if (w) { s0 = w.s; e = Math.max(Math.min(w.e, t), w.s + 1000); }
-      }
-      return { s: s0, e, run, out: outOf(mid, r), sh };
-    }).filter(g => !isNaN(g.e));
+      if (isNaN(t)) return null;
+      if (sh !== 'Day' && sh !== 'Night') return { s: t - Math.max(run, 1000), e: t, run, out: outOf(mid, r), sh };
+      const ds = dayOf(sh === 'Night' ? t - 12 * H : t - 1000), ot = !!peerOT[`${ds}|${sh}`], w = dutyWindow(ds, sh, ot), k = `${ds}|${sh}`;
+      if (!seen[k]) { seen[k] = 1; PLAN[mid].push({ ds, sh, ot, ...w }); }
+      return { s: w.ws, e: Math.max(Math.min(w.we, t), w.ws + 1000), run, out: outOf(mid, r), sh };
+    }).filter(Boolean);
   });
 }
 function agg(mid, a, b, byShift, shf = _shift) {
@@ -1642,7 +1680,7 @@ function periodInfo(p, sh = 0) {
   } else if (p === 'day') {
     a = bdMake(y, mo, d, S); b = a + DAY;
     label = bdFmt(a, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    sub = `Production day: ${hLab(S)} to ${hLab(DAY_END)} next day · Day shift ${hLab(S)}–${hLab(SHIFT_SWITCH)} · Night shift ${hLab(SHIFT_SWITCH)}–${hLab(DAY_END)}`; kind = 'Hourly';
+    sub = `Production day: ${hLab(S)} to ${hLab(DAY_END)} next day · Day 8 AM–5 PM (7 PM with OT) · Night 5 PM–2 AM (7 PM–6 AM with OT)`; kind = 'Hourly';
     for (let i = 0; i < 24; i++) add(a + i * 36e5, a + (i + 1) * 36e5, hLab(bdH(a + i * 36e5)));
   } else if (p === 'week') {
     const off = (base.getUTCDay() + 1) % 7;   // week runs Saturday to Friday
@@ -1780,7 +1818,7 @@ function cardClick(e, mid) {
 function kpiOne(m) {
   const card = (cls, v, l) => `<div class="kpi-card ${cls}"><div class="kpi-val">${v}</div><div class="kpi-lbl">${l}</div></div>`;
   const pc = m.perf == null ? 'blue' : m.perf >= 100 ? 'green' : m.perf >= 85 ? 'orange' : 'red';
-  return `<div class="kpi-row">${card('blue', fN(m.g.out), 'Output (' + m.T.unit + ')')}${card('purple', fN(m.target), 'Target @ run time')}${card(pc, m.perf == null ? '–' : m.perf.toFixed(0) + '%', 'Performance')}${card('yellow', fDur(m.g.run), 'Run Time')}${card('blue', m.avail.toFixed(0) + '%', 'Availability')}${card('purple', fN(m.rate), m.T.unit + ' / run-hr')}</div>`;
+  return `<div class="kpi-row">${card('blue', fN(m.g.out), 'Output (' + m.T.unit + ')')}${card('purple', fN(m.target), 'Shift target')}${card(pc, m.perf == null ? '–' : m.perf.toFixed(0) + '%', 'Performance')}${card('yellow', fDur(m.g.run), 'Run Time')}${card('blue', m.avail.toFixed(0) + '%', 'Availability')}${card('purple', fN(m.rate), m.T.unit + ' / run-hr')}</div>`;
 }
 function liveCard(mid) {
   const row = allData[mid], kind = kindOf(mid), st = getStatus(row);
@@ -1813,16 +1851,16 @@ function exportDashExcel() {
   };
   add('Summary', [
     [`Dashboard - ${tab}`, P.label], ['Exported (Bangladesh time)', new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })], [],
-    ['Machine', 'Unit', 'Target / hr', 'Output', 'Target for run time', 'Performance %', 'Run time (h)', 'Availability %', 'Output per run-hr'],
-    ...M.map(m => [nameOf(m.mid), m.T.unit, m.T.rate, Math.round(m.g.out), Math.round(m.target), m.perf == null ? '' : r1(m.perf), hr(m.g.run), r1(m.avail), Math.round(m.rate)])
-  ], [30, 8, 12, 12, 20, 14, 12, 14, 16]);
-  const sh = [['Machine', 'Shift', 'Unit', 'Output', 'Run time (h)', 'Output per run-hr', 'Target for run time', 'Performance %']];
+    ['Machine', 'Unit', 'Target / hr', 'Output', 'Shift target (duty hours)', 'Duty hours', 'Performance %', 'Run time (h)', 'Availability %', 'Output per run-hr'],
+    ...M.map(m => [nameOf(m.mid), m.T.unit, m.T.rate, Math.round(m.g.out), Math.round(m.target), r1(m.ps.hours), m.perf == null ? '' : r1(m.perf), hr(m.g.run), r1(m.avail), Math.round(m.rate)])
+  ], [30, 8, 12, 12, 24, 12, 14, 12, 14, 16]);
+  const sh = [['Machine', 'Shift', 'Unit', 'Output', 'Run time (h)', 'Output per run-hr', 'Shift target (duty hours)', 'Duty hours', 'Performance %']];
   M.forEach(m => Object.entries(m.g.sh).sort().forEach(([s, z]) => {
-    const t = m.T.rate * z.run / 3600;
-    sh.push([nameOf(m.mid), s, m.T.unit, Math.round(z.out), hr(z.run), z.run > 0 ? Math.round(z.out / (z.run / 3600)) : '', Math.round(t), t > 0 ? r1(z.out / t * 100) : '']);
+    const pst = planStats(m.mid, P.a, P.b, s), t = pst.target;
+    sh.push([nameOf(m.mid), s, m.T.unit, Math.round(z.out), hr(z.run), z.run > 0 ? Math.round(z.out / (z.run / 3600)) : '', Math.round(t), r1(pst.hours), t > 0 ? r1(z.out / t * 100) : '']);
   }));
-  add('Shift Production', sh, [30, 10, 8, 12, 14, 18, 20, 14]);
-  const tr = [['Period', 'From', ...M.flatMap(m => [`${m.mid} Output (${m.T.unit})`, `${m.mid} Target @ run time`, `${m.mid} Performance %`])]];
+  add('Shift Production', sh, [30, 10, 8, 12, 14, 18, 24, 12, 14]);
+  const tr = [['Period', 'From', ...M.flatMap(m => [`${m.mid} Output (${m.T.unit})`, `${m.mid} Target (duty hours)`, `${m.mid} Performance %`])]];
   P.bk.forEach((k, i) => tr.push([k.l, new Date(k.s).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }), ...M.flatMap(m => {
     const x = m.series[i]; return [Math.round(x.out), Math.round(x.tgt), x.tgt > 0 ? r1(x.out / x.tgt * 100) : ''];
   })]));
@@ -1865,13 +1903,12 @@ function renderDash() {
   if (tt) tt.textContent = _mf ? nameOf(_mf) : 'DASHBOARD';
   if (st2) st2.textContent = _mf ? `Machine dashboard · Target ${fN(TARGETS[_mf].rate)} ${TARGETS[_mf].unit} per hour` : 'Production vs Target · Hour to Year';
   const P = periodInfo(_dp, _off);
-  const elapsedH = Math.max(schedMs(P.a, Math.min(P.now, P.b)) / 36e5, 1 / 60);
   const PV = prevPeriod(_dp, P);
   const M = activeMids().map(mid => {
-    const T = TARGETS[mid], g = agg(mid, P.a, P.b, true), target = T.rate * g.run / 3600;
-    return { mid, T, g, target, prev: agg(mid, PV.a, PV.b).out, perf: target > 0 ? g.out / target * 100 : null,
-      rate: g.run > 0 ? g.out / (g.run / 3600) : 0, avail: Math.min(100, g.run / 3600 / elapsedH * 100),
-      series: P.bk.map(k => { const x = agg(mid, k.s, k.e); return { out: x.out, run: x.run, tgt: T.rate * x.run / 3600 }; }) };
+    const T = TARGETS[mid], g = agg(mid, P.a, P.b, true), ps = planStats(mid, P.a, P.b, _shift), target = ps.target;
+    return { mid, T, g, ps, target, prev: agg(mid, PV.a, PV.b).out, perf: target > 0 ? g.out / target * 100 : null,
+      rate: g.run > 0 ? g.out / (g.run / 3600) : 0, avail: ps.hours > 0 ? Math.min(100, g.run / 3600 / ps.hours * 100) : 0,
+      series: P.bk.map(k => { const x = agg(mid, k.s, k.e); return { out: x.out, run: x.run, tgt: planStats(mid, k.s, k.e, _shift).target }; }) };
   });
   _dd = { P, M };
   if ((_dp === 'day' || _dp === 'yesterday') && P.bk.length > SCHED && M.every(m => m.series.slice(SCHED).every(x => x.out === 0))) {
@@ -1894,13 +1931,13 @@ function renderDash() {
   </div>`;
 
   h += `<div><div class="sum-section-title">${_mf ? '🎯 Production vs Target' : '🏭 Machine-wise Production vs Target'}</div><div class="dm-grid">` + M.map(m => {
-    const v = m.perf == null ? 'No production in this period' : m.perf >= 100 ? `▲ ${(m.perf - 100).toFixed(0)}% above target speed` : `▼ ${(100 - m.perf).toFixed(0)}% below target speed`;
+    const v = m.perf == null ? (m.g.out > 0 ? 'Output recorded outside duty hours' : 'No production in this period') : m.perf >= 100 ? `▲ ${(m.perf - 100).toFixed(0)}% above target` : `▼ ${(100 - m.perf).toFixed(0)}% below target`;
     const dl = m.prev > 0 ? (m.g.out - m.prev) / m.prev * 100 : null;
     const cmp = dl == null ? `No data in ${PV.name}` : `${dl >= 0 ? '▲' : '▼'} ${Math.abs(dl).toFixed(0)}% vs ${PV.name}${P.now < P.b ? ' (same time)' : ''} · ${fN(m.prev)}`;
     return `<div class="dm-card" style="--tone:${tone(m.perf)}">
       <div class="dm-top"><b>${nameOf(m.mid)}</b><span class="dm-tg">Target ${fN(m.T.rate)} ${m.T.unit}/hr</span></div>
       <div class="dm-out"><span>${fN(m.g.out)} <small>${m.T.unit}</small></span><em>${m.perf == null ? '–' : m.perf.toFixed(0) + '%'}</em></div>
-      <div class="dm-sub">Target for run time: ${fN(m.target)} ${m.T.unit}</div>
+      <div class="dm-sub">Shift target (${dutyTxt(m.ps)}): ${fN(m.target)} ${m.T.unit}</div>
       <div class="dm-bar"><i style="width:${Math.min(m.perf || 0, 100)}%"></i></div>
       <div class="dm-verdict">${v}</div>
       <div class="dm-cmp" style="color:${dl == null ? 'var(--text-dim)' : dl >= 0 ? 'var(--green)' : 'var(--red)'}">${cmp}</div>
@@ -1913,15 +1950,14 @@ function renderDash() {
     h += `<div class="no-data"><div class="no-data-icon">📭</div>No production recorded in this period.<br><span style="font-size:12px">Last record: ${activeMids().map(mid => { const r = allData[mid]; return `${mid} – ${r ? formatDate(r[C.timestamp]) + ' ' + formatTime(r[C.timestamp]) : 'no data'}`; }).join(' · ')}</span></div>`;
   } else {
     if (_dp === 'day' && _off === 0) {
-      const eh = Math.max(schedMs(P.a, P.now) / 36e5, 0.01);
-      h += `<div><div class="sum-section-title">⏱ Pace Meter · ${fDur(eh * 3600)} into the production day</div><div class="dm-grid">` + M.map(m => {
-        const ex = m.T.rate * eh, pc = ex > 0 ? m.g.out / ex * 100 : 0;
+      h += `<div><div class="sum-section-title">⏱ Pace Meter · expected output by now (duty hours)</div><div class="dm-grid">` + M.map(m => {
+        const ex = planStats(m.mid, P.a, P.now, _shift).target, pc = ex > 0 ? m.g.out / ex * 100 : null;
         return `<div class="dm-card" style="--tone:${tone(pc)}"><div class="dm-top"><b>${nameOf(m.mid)}</b></div>
-          <div class="dm-sub">Expected by now if running every hour: <b style="color:var(--text)">${fN(ex)}</b> ${m.T.unit}</div>
-          <div class="dm-out"><span>${fN(m.g.out)} <small>${m.T.unit} so far</small></span><em>${pc.toFixed(0)}%</em></div>
-          <div class="dm-bar"><i style="width:${Math.min(pc, 100)}%"></i></div>
-          <div class="dm-verdict">${m.g.out >= ex ? '✔ Ahead of full-time pace' : 'Gap: ' + fN(ex - m.g.out) + ' ' + m.T.unit}</div>
-          <div class="dm-sub">If this pace continues: about ${fN(m.g.out / eh * SCHED)} ${m.T.unit} by ${hLab(DAY_END)}</div></div>`;
+          <div class="dm-sub">Expected by now: <b style="color:var(--text)">${fN(ex)}</b> ${m.T.unit}</div>
+          <div class="dm-out"><span>${fN(m.g.out)} <small>${m.T.unit} so far</small></span><em>${pc == null ? '–' : pc.toFixed(0) + '%'}</em></div>
+          <div class="dm-bar"><i style="width:${Math.min(pc || 0, 100)}%"></i></div>
+          <div class="dm-verdict">${pc == null ? 'Not on duty yet' : m.g.out >= ex ? '✔ Ahead of pace' : 'Gap: ' + fN(ex - m.g.out) + ' ' + m.T.unit}</div>
+          <div class="dm-sub">Full target of the shifts so far: ${fN(m.target)} ${m.T.unit}</div></div>`;
       }).join('') + `</div></div>`;
     }
     h += `<div><div class="sum-section-title">📈 ${P.kind} Production vs Target</div><div class="dm-grid">` +
@@ -1937,10 +1973,10 @@ function renderDash() {
     }
     const rows = [];
     M.forEach(m => Object.entries(m.g.sh).sort().forEach(([s, z]) => {
-      const t = m.T.rate * z.run / 3600, pf = t > 0 ? z.out / t * 100 : null;
-      rows.push(`<tr><td class="mid-cell">${nameOf(m.mid)}</td><td>${s}</td><td style="color:var(--accent);font-weight:700">${fN(z.out)} ${m.T.unit}</td><td style="color:var(--text-dim)">${fDur(z.run)}</td><td>${z.run > 0 ? fN(z.out / (z.run / 3600)) : '–'}</td><td style="color:${tone(pf)};font-weight:600">${pf == null ? '–' : pf.toFixed(0) + '%'} <div class="mini-bar-bg"><div class="mini-bar-fill" style="width:${Math.min(pf || 0, 100)}%;background:${tone(pf)}"></div></div></td></tr>`);
+      const pst = planStats(m.mid, P.a, P.b, s), t = pst.target, pf = t > 0 ? z.out / t * 100 : null;
+      rows.push(`<tr><td class="mid-cell">${nameOf(m.mid)}</td><td>${s}</td><td style="color:var(--accent);font-weight:700">${fN(z.out)} ${m.T.unit}</td><td>${fN(t)} ${m.T.unit}</td><td style="color:var(--text-dim)">${+pst.hours.toFixed(1)}h${pst.ot > 0.05 ? ' · OT' : ''}</td><td style="color:var(--text-dim)">${fDur(z.run)}</td><td>${z.run > 0 ? fN(z.out / (z.run / 3600)) : '–'}</td><td style="color:${tone(pf)};font-weight:600">${pf == null ? '–' : pf.toFixed(0) + '%'} <div class="mini-bar-bg"><div class="mini-bar-fill" style="width:${Math.min(pf || 0, 100)}%;background:${tone(pf)}"></div></div></td></tr>`);
     }));
-    h += `<div><div class="sum-section-title">🕐 Shift Production</div><div class="sum-table-wrap dm-tw"><table class="sum-table"><thead><tr><th>Machine</th><th>Shift</th><th>Output</th><th>Run time</th><th>Per run-hr</th><th>vs Target</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
+    h += `<div><div class="sum-section-title">🕐 Shift Production</div><div class="sum-table-wrap dm-tw"><table class="sum-table"><thead><tr><th>Machine</th><th>Shift</th><th>Output</th><th>Target</th><th>Duty</th><th>Run time</th><th>Per run-hr</th><th>vs Target</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
     const ops = opStats(P).slice(0, 10);
     if (ops.length) {
       h += `<div><div class="sum-section-title">👷 Operator Ranking (vs target speed)</div><div class="sum-table-wrap dm-tw"><table class="sum-table"><thead><tr><th>#</th><th>Operator</th><th>Machine</th><th>Records</th><th>Run time</th><th>Per run-hr</th><th>vs Target</th></tr></thead><tbody>` +
@@ -1966,7 +2002,7 @@ function renderDash() {
       rec.slice(0, 10).map(({ mid, r }) => `<tr><td style="color:var(--text-dim)">${formatDate(r[C.timestamp]).replace(/ \d{4}$/, '')} ${formatTime(r[C.timestamp])}</td><td class="mid-cell">${mid}</td><td>${shiftName(r[C.shift])}</td><td>${r[C.job] || '–'}</td><td style="color:var(--accent);font-weight:700">${fN(outOf(mid, r))} ${TARGETS[mid].unit}</td><td>${formatDuration(r[C.runDuration])}</td><td>${r[C.status] || '–'}</td></tr>`).join('') +
       `</tbody></table></div></div>`;
   }
-  h += `<div class="dm-note"><b>How to read this:</b> Target = <b>${activeMids().map(mid => fN(TARGETS[mid].rate) + ' ' + TARGETS[mid].unit + ' (' + mid + ')').join(' · ')}</b> per run-hour × the time the machine actually ran. <span style="color:var(--green)">Green ≥ 100%</span> · <span style="color:#f5a524">Amber 85–99%</span> · <span style="color:var(--red)">Red &lt; 85%</span>. Availability = run time ÷ clock time of the period. A production day runs 8:00 AM to 6:00 AM next day (Day shift 8 AM–8 PM, Night shift 8 PM–6 AM, Bangladesh time).</div>`;
+  h += `<div class="dm-note"><b>How to read this:</b> Shift target = hourly target (<b>${activeMids().map(mid => fN(TARGETS[mid].rate) + ' ' + TARGETS[mid].unit + ' ' + mid).join(' · ')}</b>) × working hours of the shift. Normal duty: Day 8 AM–5 PM and Night 5 PM–2 AM, 8 working hours each (1 h break). Overtime: Day 8 AM–7 PM and Night 7 PM–6 AM, 10 working hours each. Overtime is found automatically: Day shift records after 5:30 PM or Night shift records after 2:30 AM. A shift counts only when the machine has records in it. <span style="color:var(--green)">Green ≥ 100%</span> · <span style="color:#f5a524">Amber 85–99%</span> · <span style="color:var(--red)">Red &lt; 85%</span>. Availability = run time ÷ working hours. Production day: 8:00 AM to 6:00 AM next day (Bangladesh time).</div>`;
   document.getElementById('dash-body').innerHTML = h;
 
   if (total <= 0 || typeof Chart === 'undefined') return;
@@ -1979,7 +2015,7 @@ function renderDash() {
     _ch.push(new Chart(el, { data: { labels, datasets: [
       { type: 'bar', label: 'Output', data: m.series.map(s => Math.round(s.out)), borderRadius: 3,
         backgroundColor: m.series.map(s => s.tgt > 0 ? toneC(s.out / s.tgt * 100) : cssVar('--muted')) },
-      { type: 'line', label: 'Target @ run time', data: m.series.map(s => Math.round(s.tgt)), borderColor: cssVar('--text'), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, tension: .2 }
+      { type: 'line', label: 'Target (duty hours)', data: m.series.map(s => Math.round(s.tgt)), borderColor: cssVar('--text'), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, tension: .2 }
     ] }, options: { maintainAspectRatio: false, plugins: { legend: { labels: { color: dimc, boxWidth: 10, font: { size: 10 } } } }, scales: axes() } }));
   });
   const pc = [cssVar('--accent'), cssVar('--blue'), cssVar('--green')];
