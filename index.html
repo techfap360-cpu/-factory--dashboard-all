@@ -1556,7 +1556,7 @@ const TARGETS = {
   PM00134: { rate: 600, unit: 'sheets' },
   PM00098: { rate: 4687, unit: 'pcs' }
 };
-const PER = [['hour','This Hour'],['day','This Day'],['week','This Week'],['month','This Month'],['quarter','This Quarter'],['year','This Year']];
+const PER = [['hour','This Hour'],['day','This Day'],['yesterday','Yesterday'],['week','This Week'],['month','This Month'],['quarter','This Quarter'],['year','This Year']];
 let _dp = 'day', _ch = [], _off = 0, _shift = 'all', _hm = 'PM00201', _mf = null;   // _mf = machine shown in the single-machine dashboard
 const activeMids = () => _mf ? [_mf] : MACHINES;
 const SEG = {};
@@ -1626,6 +1626,7 @@ const bdH = t => new Date(t + BD).getUTCHours();
 const hLab = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
 
 function periodInfo(p, sh = 0) {
+  if (p === 'yesterday') { const r = periodInfo('day', sh + 1); r.sub = 'Yesterday · ' + r.sub; return r; }
   const nowT = Date.now(), S = DAY_START, DAY = 864e5, bk = [];
   const base = new Date(nowT + BD - S * 36e5);   // shifted so a production day behaves like a calendar day
   let y = base.getUTCFullYear(), mo = base.getUTCMonth(), d = base.getUTCDate();
@@ -1690,9 +1691,9 @@ function lossStats(mid, P) {
 function prevPeriod(p, P) {
   const S = DAY_START, DAY = 864e5, el = Math.max(0, Math.min(P.now, P.b) - P.a);
   const x = new Date(P.a + BD - S * 36e5), y = x.getUTCFullYear(), mo = x.getUTCMonth();
-  const a = p === 'hour' ? P.a - 36e5 : p === 'day' ? P.a - DAY : p === 'week' ? P.a - 7 * DAY
+  const a = p === 'hour' ? P.a - 36e5 : p === 'day' || p === 'yesterday' ? P.a - DAY : p === 'week' ? P.a - 7 * DAY
     : p === 'month' ? bdMake(y, mo - 1, 1, S) : p === 'quarter' ? bdMake(y, Math.floor(mo / 3) * 3 - 3, 1, S) : bdMake(y - 1, 0, 1, S);
-  return { a, b: Math.min(a + el, P.a), name: { hour: 'previous hour', day: 'yesterday', week: 'last week', month: 'last month', quarter: 'last quarter', year: 'last year' }[p] };
+  return { a, b: Math.min(a + el, P.a), name: { hour: 'previous hour', day: 'yesterday', yesterday: 'the day before', week: 'last week', month: 'last month', quarter: 'last quarter', year: 'last year' }[p] };
 }
 
 
@@ -1873,7 +1874,7 @@ function renderDash() {
       series: P.bk.map(k => { const x = agg(mid, k.s, k.e); return { out: x.out, run: x.run, tgt: T.rate * x.run / 3600 }; }) };
   });
   _dd = { P, M };
-  if (_dp === 'day' && P.bk.length > SCHED && M.every(m => m.series.slice(SCHED).every(x => x.out === 0))) {
+  if ((_dp === 'day' || _dp === 'yesterday') && P.bk.length > SCHED && M.every(m => m.series.slice(SCHED).every(x => x.out === 0))) {
     P.bk = P.bk.slice(0, SCHED); M.forEach(m => { m.series = m.series.slice(0, SCHED); });
   }
   const withData = M.filter(m => m.perf != null);
