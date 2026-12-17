@@ -316,16 +316,44 @@
   .w-item .w-time { font-family: 'Rajdhani', sans-serif; font-size: 13px; font-weight: 600; }
 
   /* Per-machine download */
-  .card-download { padding-top: 10px; border-top: 1px solid var(--border); margin-top: 4px; display: flex; flex-direction: column; gap: 8px; }
+  .card-download { padding-top: 10px; border-top: 1px solid var(--border); margin-top: 4px; display: flex; flex-direction: row; align-items: stretch; gap: 8px; }
   .dl-btn-mini {
     display: flex; align-items: center; justify-content: center; gap: 7px;
-    width: 100%; padding: 9px 14px; border-radius: 7px; border: 1px solid var(--border);
-    background: var(--surface2); color: var(--text-dim);
-    cursor: pointer; font-family: 'Inter', sans-serif; font-size: 12px;
+    flex: 1 1 0; min-width: 0; padding: 9px 8px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--surface2); color: var(--text-dim); text-align: center; line-height: 1.25;
+    cursor: pointer; font-family: 'Inter', sans-serif; font-size: 11.5px;
     text-decoration: none; transition: border-color .2s, color .2s, background .2s;
   }
   .dl-btn-mini:hover { border-color: var(--accent); color: var(--accent); background: rgba(var(--accent-rgb),.06); }
   .dl-btn-mini svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .dl-btn-mini.ws-btn { border-color: rgba(var(--accent-rgb),.5); color: var(--accent); }
+  @media (max-width: 420px) { .dl-btn-mini { flex-direction: column; gap: 4px; font-size: 10.5px; padding: 8px 4px; } }
+
+  /* ── Worksheet viewer ── */
+  .ws-toolbar { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 14px; padding:10px 18px; background:#fff; border-bottom:1px solid #dadce0; flex-shrink:0; font-family:'Inter',sans-serif; }
+  .ws-field { display:flex; flex-direction:column; gap:3px; font-size:11px; color:#5f6368; }
+  .ws-field input, .ws-field select { font-family:'Inter',sans-serif; font-size:13px; color:#202124; border:1px solid #dadce0; border-radius:4px; padding:5px 8px; background:#fff; min-width:0; }
+  .ws-field input[type=number] { width:76px; }
+  .ws-field input[type=date] { width:140px; }
+  .ws-field select { width:96px; }
+  .ws-note { font-size:11px; color:#80868b; align-self:center; }
+  .ws-pdf { background:#1a73e8; color:#fff; border-color:#1a73e8; }
+  .ws-pdf:hover { background:#1765cc; }
+  .ws-tpl { border-collapse: collapse; table-layout: fixed; width: 1200px; font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #202124; background: #fff; }
+  .ws-tpl td { border: 1px solid #c9c9c9; padding: 0 3px; height: 18px; text-align: center; white-space: nowrap; overflow: hidden; }
+  .ws-tpl td.t-title { border: none; text-align: left; font-size: 15px; font-weight: 700; height: 26px; padding-left: 4px; }
+  .ws-tpl td.t-none { border: none; }
+  .ws-tpl td.t-gap { border: none; height: 6px; padding: 0; }
+  .ws-tpl td.th { background: #2d3e5f; color: #fff; font-weight: 700; border-color: #6b7a96; }
+  .ws-tpl td.t-lbl { text-align: left; background: #f3f3f3; font-weight: 700; }
+  .ws-tpl td.t-lbl2 { text-align: center; background: #f3f3f3; font-weight: 700; }
+  .ws-tpl td.t-box { background: #f3f3f3; font-weight: 700; }
+  .ws-tpl td.t-edit { background: #dce9fb; color: #1d4ed8; font-weight: 700; }
+  .ws-tpl td.t-mono { font-family: 'Courier New', monospace; }
+  .ws-tpl td.t-tot { background: #e8e8e8; font-weight: 700; }
+  .ws-tpl td.t-note { background: #f1f1f1; font-weight: 700; text-align: left; }
+  .ws-tpl td.t-ref { text-align: left; font-size: 10px; }
+  @media (max-width: 600px) { .sheet-modal-overlay { padding: 8px; } .sheet-modal { height: 94vh; } .ws-toolbar { padding: 8px 10px; gap: 8px 10px; } }
 
   /* Download bar */
   .download-bar {
@@ -855,6 +883,33 @@
   </div>
 </div>
 
+<!-- ── Worksheet viewer modal ── -->
+<div class="sheet-modal-overlay" id="ws-overlay" onclick="if(event.target===this) closeWorksheet()">
+  <div class="sheet-modal">
+    <div class="sheet-modal-header">
+      <div class="sheet-modal-title">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#0f9d58" stroke-width="2"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h8"/></svg>
+        <span id="ws-title">Worksheet</span>
+      </div>
+      <div class="sheet-modal-actions">
+        <button class="sheet-modal-dl ws-pdf" id="ws-pdf-btn" onclick="downloadWorksheetPDF()">⬇ PDF</button>
+        <button class="sheet-modal-close" onclick="closeWorksheet()">✕</button>
+      </div>
+    </div>
+    <div class="ws-toolbar">
+      <label class="ws-field">Date<input type="date" id="ws-date" oninput="wsChanged()"></label>
+      <label class="ws-field">Shift<select id="ws-shift" onchange="wsChanged()"><option>Day</option><option>Night</option></select></label>
+      <label class="ws-field">Hour (S)<input type="number" id="ws-s" value="8" min="0" max="24" step="0.5" oninput="wsChanged()"></label>
+      <label class="ws-field">Hour (O)<input type="number" id="ws-o" value="0" min="0" max="24" step="0.5" oninput="wsChanged()"></label>
+      <span class="ws-note" id="ws-note">Change Date / Shift to load that day</span>
+    </div>
+    <div class="sheet-modal-body" id="ws-body">
+      <div class="no-data" id="ws-loading" style="color:#5f6368">Loading…</div>
+      <div id="ws-capture" style="display:inline-block;background:#fff"><table class="ws-tpl" id="ws-table"></table></div>
+    </div>
+  </div>
+</div>
+
 <script>
 // ──────────────────────────────────────────────
 // CONFIG - each machine reads its own Google Sheet (link-view access is enough)
@@ -862,6 +917,7 @@
 const MACHINE_CFG = {
   PM00201: { title: 'Flexo Printing M/C - PM00201', kind: 'flexo',
              sheetId: '1e4YvwDK0_pvIe3IR9KXaFdZ2_lroyaBia7IL8PsRP08', tab: 'PM00201',
+             worksheetId: '1Eucn05cFoQCMieOs8K8gOARaQ7J7_INHwdUcxdsU_R0', worksheetTab: 'PM00201',
              speedMax: 50, speedLabel: 'Speed (0–50)' },
   PM00134: { title: 'Die Cutting M/C - PM00134', kind: 'diecut',
              sheetId: '1pR2wS4jttdUmeE8JGp5_6ayvWiqYNtVr4SvWP5-BVsk', tab: '',
@@ -1328,12 +1384,16 @@ function renderCard(mid, row) {
       <div class="card-download">
         <a class="dl-btn-mini" href="#" onclick="downloadMachineSheet(event, '${mid}')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15V3m0 12l-4-4m4 4l4-4M2 17l.621 2.485A2 2 0 004.561 21h14.878a2 2 0 001.94-1.515L22 17"/></svg>
-          Download ${mid} Sheet (Excel)
+          <span>Download ${mid} Sheet (Excel)</span>
         </a>
         <a class="dl-btn-mini" href="#" onclick="viewMachineSheet(event, '${mid}')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
-          View ${mid} Sheet
+          <span>View ${mid} Sheet</span>
         </a>
+        ${cfg.worksheetId ? `<a class="dl-btn-mini ws-btn" href="#" onclick="openWorksheet(event, '${mid}')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h8"/></svg>
+          <span>Worksheet ${mid}</span>
+        </a>` : ''}
       </div>
     </div>
   </div>`;
@@ -1493,6 +1553,283 @@ function viewMachineSheet(e, mid) {
   document.getElementById('sheet-modal-dl-btn').onclick = (ev) => downloadMachineSheet(ev, mid);
   document.getElementById('sheet-modal-overlay').classList.add('open');
   document.body.style.overflow = 'hidden';
+}
+
+
+// ──────── Worksheet viewer (PM00201 worksheet, only the PM00201 tab) ────────
+const WS = { mid: null, rows: [], loc: {} };
+const WS_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const wsEsc = v => String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function wsParseDate(t) {
+  const m = String(t || '').trim().match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})$/);
+  if (m) { const mi = WS_MON.findIndex(x => x.toLowerCase() === m[2].toLowerCase()); if (mi >= 0) return `${m[3]}-${String(mi+1).padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+  const d = new Date(t); if (!isNaN(d)) return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return '';
+}
+function wsFmtDate(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]} ${WS_MON[+m[2]-1]} ${m[1]}` : '';
+}
+function wsNum(v) { const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+function wsFmtHr(n) { return Number.isInteger(n) ? String(n) : String(+n.toFixed(2)); }
+
+// find a label cell and return its coordinates
+function wsFind(rows, label, from) {
+  for (let r = from || 0; r < rows.length; r++)
+    for (let c = 0; c < rows[r].length; c++)
+      if (String(rows[r][c]).trim().toLowerCase() === label.toLowerCase()) return { r, c };
+  return null;
+}
+function wsNextNonEmpty(rows, r, c) {
+  for (let k = c + 1; k < rows[r].length; k++) if (String(rows[r][k]).trim() !== '') return k;
+  return c + 1;
+}
+
+// current production day (8 AM to 8 AM, Bangladesh time) and current shift
+function wsDefaultDayShift(mid) {
+  const now = Date.now(), H = 36e5;
+  const iso = new Date(now + BD - DAY_START * H).toISOString().slice(0, 10);
+  let lastT = 0, lastSh = '';
+  (allRows[mid] || []).forEach(r => {
+    const t = new Date(r[C.timestamp]).getTime();
+    if (!isNaN(t) && t > lastT && t <= now + H) { lastT = t; lastSh = shiftName(r[C.shift]); }
+  });
+  let shift = '';
+  if (lastT && now - lastT < 3 * H && (lastSh === 'Day' || lastSh === 'Night')) shift = lastSh;   // machine is logging now
+  if (!shift) { const h = new Date(now + BD).getUTCHours(); shift = (h >= DAY_START && h < 17) ? 'Day' : 'Night'; }
+  return { iso, shift };
+}
+
+async function openWorksheet(e, mid) {
+  e.preventDefault();
+  const cfg = MACHINE_CFG[mid];
+  WS.mid = mid;
+  document.getElementById('ws-title').textContent = `Worksheet ${mid}`;
+  document.getElementById('ws-loading').style.display = 'block';
+  document.getElementById('ws-loading').textContent = 'Loading…';
+  document.getElementById('ws-capture').style.display = 'none';
+  document.getElementById('ws-overlay').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  try {
+    const url = `https://docs.google.com/spreadsheets/d/${cfg.worksheetId}/gviz/tq?tqx=out:csv&headers=0&sheet=${encodeURIComponent(cfg.worksheetTab)}`;
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    let rows = parseCSV(await resp.text());
+    // trim trailing empty rows / columns
+    const hasData = r => r.some(x => String(x).trim() !== '');
+    let last = rows.length - 1; while (last > 0 && !hasData(rows[last])) last--;
+    rows = rows.slice(0, last + 1);
+    let maxC = 0; rows.forEach(r => { for (let c = r.length - 1; c >= 0; c--) if (String(r[c]).trim() !== '') { maxC = Math.max(maxC, c + 1); break; } });
+    rows = rows.map(r => { const a = r.slice(0, maxC); while (a.length < maxC) a.push(''); return a.map(x => String(x == null ? '' : x)); });
+    WS.rows = rows;
+
+    // locate editable cells
+    const loc = {};
+    const d = wsFind(rows, 'Date:'); if (d) loc.date = { r: d.r, c: wsNextNonEmpty(rows, d.r, d.c) };
+    const sh = wsFind(rows, 'Shift:'); if (sh) loc.shift = { r: sh.r, c: wsNextNonEmpty(rows, sh.r, sh.c) };
+    const sL = wsFind(rows, 'S:'); if (sL) loc.s = { r: sL.r, c: sL.c + 1 };
+    const oL = wsFind(rows, 'O:'); if (oL) loc.o = { r: oL.r, c: oL.c + 1 };
+    if (oL) loc.total = { r: oL.r + 1, c: oL.c + 1 };
+    WS.loc = loc;
+    WS.orig = { date: loc.date ? wsParseDate(rows[loc.date.r][loc.date.c]) : '', shift: loc.shift ? rows[loc.shift.r][loc.shift.c].trim().toLowerCase() : '' };
+
+    // defaults: current production day and current shift, Hour S = 8, Hour O = 0
+    const def = wsDefaultDayShift(mid);
+    document.getElementById('ws-date').value = def.iso;
+    document.getElementById('ws-shift').value = def.shift;
+    document.getElementById('ws-s').value = 8;
+    document.getElementById('ws-o').value = 0;
+    document.getElementById('ws-loading').style.display = 'none';
+    document.getElementById('ws-capture').style.display = 'inline-block';
+    wsChanged();
+  } catch (err) {
+    document.getElementById('ws-loading').textContent = 'Worksheet লোড করা যায়নি: ' + err.message;
+  }
+}
+
+
+// ---- build worksheet data rows for any date + shift from the dashboard records ----
+function secToHMS(t) { t = Math.round(t || 0); const p = n => String(n).padStart(2, '0'); return `${p(Math.floor(t / 3600))}:${p(Math.floor(t % 3600 / 60))}:${p(t % 60)}`; }
+
+function wsBuildFromRecords(iso, shift) {
+  const DAYMS = 864e5, H = 36e5, off = S_OFF(), dayOf = t => Math.floor((t - off) / DAYMS) * DAYMS + off;
+  const recs = (allRows[WS.mid] || []).filter(r => {
+    const sh = shiftName(r[C.shift]); if (sh.toLowerCase() !== shift.toLowerCase()) return false;
+    const t = new Date(r[C.timestamp]).getTime(); if (isNaN(t)) return false;
+    // same rule as the dashboard: a record belongs to the production day (8 AM to 8 AM) in which it was logged
+    const ds = dayOf(t - 1);
+    return new Date(ds).toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }) === iso;
+  });
+  const head = (LOADINFO[WS.mid] || {}).head || [];
+  const bi = head.findIndex(h => /block/i.test(h) && !/defect/i.test(h));
+  const secOf = v => hmsToSec(formatDuration(v));
+  const f1 = n => (+n).toFixed(1), f2 = n => (+n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fi = n => Math.round(+n || 0).toLocaleString('en-US');
+  const num = v => parseFloat(String(v).replace(/,/g, '')) || 0;
+  recs.sort((x, y) => x[C.timestamp] < y[C.timestamp] ? -1 : 1);
+  // one row per Work Order: all sizes of the same job are added together
+  const groups = new Map();
+  recs.forEach(r => { const k = String(r[C.job] || '').trim() || ('#' + groups.size); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  const data = [];
+  groups.forEach(list => {
+    const r0 = list[0], row = new Array(17).fill(''), len = num(r0[C.length]);
+    let oq = 0, pq = 0, pmv = 0, setSec = 0, runSec = 0, lossSec = 0, spdW = 0, spdS = 0;
+    const codes = [];
+    list.forEach(r => {
+      const q = num(r[C.counterPcs]);
+      oq += num(r[C.targetQty]); pq += q; pmv += num(r[C.counterM]);
+      setSec += secOf(r[C.setup]); runSec += secOf(r[C.runDuration]);
+      LOSS_CODES.forEach(c => { const x = secOf(r[C[c]]); if (x > 0) { lossSec += x; if (!codes.includes(c)) codes.push(c); } });
+      const sp = num(r[C.speed]); spdW += sp * q; spdS += sp;
+    });
+    const spd = pq > 0 ? spdW / pq : spdS / list.length;
+    const om = oq * len / 1000;
+    row[0] = r0[C.job] || ''; row[1] = r0[C.dieCat] || ''; row[2] = len ? String(len) : '';
+    row[3] = r0[C.procFr] || ''; row[4] = r0[C.procBk] || ''; row[5] = bi >= 0 && r0.raw ? (r0.raw[bi] || '') : '';
+    row[6] = spd ? f1(spd) : '';
+    row[7] = fi(oq); row[8] = f2(om); row[9] = fi(pq); row[10] = f2(pmv);
+    row[11] = secToHMS(setSec); row[12] = secToHMS(runSec);
+    row[13] = codes.join(', '); row[14] = f1(lossSec / 60); row[15] = f1(setSec / 60); row[16] = f1(runSec / 60);
+    data.push(row);
+  });
+  const last = recs.length ? recs[recs.length - 1] : null;
+  return { data, n: recs.length, staff: last ? (last[C.operator] || '') : '', id: last ? (last[C.operatorId] || '') : '' };
+}
+
+// ---- read the worksheet CSV (values only; the layout is rebuilt from the fixed template below) ----
+function wsModelFromSheet(rows) {
+  const m = { title: '', staff: '', id: '', data: [] };
+  m.title = ((rows[0] || []).find(x => String(x).trim() !== '') || 'Work sheet - PFL ( Printing)').trim();
+  const sn = wsFind(rows, 'Staff Name:');
+  if (sn) for (let c = sn.c + 1; c < rows[sn.r].length; c++) {
+    const v = rows[sn.r][c].trim();
+    if (!v || v.toLowerCase() === 'id:') continue;
+    if (/^\d{5,}$/.test(v)) { if (!m.id) m.id = v; } else if (!m.staff) m.staff = v;
+  }
+  const hr = rows.findIndex(r => r[0].trim() === 'Work Order');
+  if (hr >= 0) {
+    let end = rows.findIndex((r, i) => i > hr && r[0].trim().toLowerCase() === 'note:');
+    if (end < 0) end = rows.length;
+    rows.slice(hr + 1, end).forEach(r => {
+      if (r[0].trim() === '') return;
+      const a = r.slice(0, 17); while (a.length < 17) a.push('');
+      m.data.push(a);
+    });
+  }
+  return m;
+}
+
+function wsChanged() {
+  const iso = document.getElementById('ws-date').value, shift = document.getElementById('ws-shift').value;
+  const same = iso === WS.orig.date && shift.toLowerCase() === WS.orig.shift;
+  const base = wsModelFromSheet(WS.rows);
+  let rec = null; try { rec = wsBuildFromRecords(iso, shift); } catch (err) { rec = null; }
+  let model, note;
+  if (rec) {
+    // always apply the production-day rule (8 AM to 6 AM next day), so a day with no entries stays empty
+    model = { title: base.title, staff: rec.staff, id: rec.id, data: rec.data };
+    note = rec.n ? `Data: from dashboard records (${rec.n} entries)` : 'No production entries on this date and shift';
+  } else if (same) {
+    model = base; note = 'Data: from the Google Sheet worksheet';
+  } else {
+    model = { title: base.title, staff: '', id: '', data: [] }; note = 'No records found for this date and shift';
+  }
+  document.getElementById('ws-note').textContent = note;
+  model.iso = iso; model.shift = shift;
+  model.hs = wsNum(document.getElementById('ws-s').value); model.ho = wsNum(document.getElementById('ws-o').value);
+  wsRender(model);
+}
+
+// ---- fixed worksheet template: same layout as the Google Sheet ----
+const WS_COLS = [82, 112, 58, 32, 32, 34, 38, 44, 52, 46, 44, 50, 52, 40, 46, 40, 46, 62];
+const WS_REF = [
+  ['L1 = Regular Cleaning', 'L2 = Waiting for Plan', 'L3 = Waiting for Block', 'L4 = Incomplete WO', 'L5 = Wrong Block', 'L6 = Block Defect'],
+  ['L7 = Ink Preparation', 'L8 = Design Error', 'L9 = Power Failure', 'L10 = Waiting for Material', 'L11 = Prod trouble shooting', 'L12 = M/C Trouble Shooting'],
+  ['L13 = Training/meeting/safety', 'L14 = Size change', 'L15 = Waiting for First print QC', 'L16 = Machine Wash', 'L17 = Ink Duck Setup', 'L18 = Roll Change'],
+  ['D1 = No Order', 'D2 = No Operator', 'D3 = Breakdown', '', '', '']
+];
+function wsRender(m) {
+  const e = wsEsc, pn = v => parseFloat(String(v).replace(/,/g, '')) || 0;
+  const sum = i => m.data.reduce((a, r) => a + pn(r[i]), 0);
+  const f1 = x => x.toFixed(1), f2 = x => x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), fi = x => Math.round(x).toLocaleString('en-US');
+  const T = { om: sum(8), pm: sum(10), oq: sum(7), pq: sum(9), lt: sum(14), sm: sum(15), pm2: sum(16) };
+  const c = (v, k, cs, rs) => `<td${cs ? ` colspan="${cs}"` : ''}${rs ? ` rowspan="${rs}"` : ''}${k ? ` class="${k}"` : ''}>${e(v)}</td>`;
+  const WSUM = WS_COLS.reduce((a, b) => a + b, 0);
+  let h = '<colgroup>' + WS_COLS.map(w => `<col style="width:${(w * 100 / WSUM).toFixed(3)}%">`).join('') + '</colgroup><tbody>';
+  const hrs = wsFmtHr(m.hs), hro = wsFmtHr(m.ho), hrt = wsFmtHr(m.hs + m.ho);
+  // title
+  h += `<tr>${c(m.title, 't-title', 18)}</tr>`;
+  // top block (left: machine info, right: work time / output summary)
+  h += `<tr>${c('', 't-none', 10)}${['Work Time', 'Hour', 'Output', 'Order Mtr', 'Print Mtr', 'Output', 'Order QTY', 'Print QTY'].map(x => c(x, 'th')).join('')}</tr>`;
+  h += `<tr>${c('Work Station / Machine No:', 't-lbl', 2)}${c(WS.mid, 't-box')}${c('ITL-BD', 't-box', 2)}${c('', 't-none', 5)}`
+     + `${c('S:', 't-lbl2')}${c(hrs, 't-edit')}${c('Mtr-')}${c(f2(T.om))}${c(f2(T.pm))}${c('Pcs-')}${c(fi(T.oq))}${c(fi(T.pq))}</tr>`;
+  h += `<tr>${c('Staff Name:', 't-lbl', 2)}${c(m.staff, 't-box', 3)}${c('ID:', 't-lbl2')}${c(m.id, 't-box', 2)}${c('', 't-none', 2)}`
+     + `${c('O:', 't-lbl2')}${c(hro, 't-edit')}${c('Mtr-')}${c('0.00')}${c('0.00')}${c('Pcs-')}${c('0')}${c('0')}</tr>`;
+  h += `<tr>${c('Date:', 't-lbl')}${c(wsFmtDate(m.iso), 't-edit t-mono', 2)}${c('Shift:', 't-lbl2')}${c(m.shift, 't-edit')}${c('', 't-none', 5)}`
+     + `${c('Total', 't-tot')}${c(hrt, 't-tot')}${c('Total', 't-tot')}${c(f2(T.om), 't-tot')}${c(f2(T.pm), 't-tot')}${c('Total', 't-tot')}${c(fi(T.oq), 't-tot')}${c(fi(T.pq), 't-tot')}</tr>`;
+  h += `<tr>${c('', 't-gap', 18)}</tr>`;
+  // main header (2 rows)
+  h += `<tr>${c('Work Order', 'th', 0, 2)}${c('Label Ref', 'th', 0, 2)}${c('Length (MM)', 'th', 0, 2)}${c('Process', 'th', 2)}${c('No of Block', 'th', 0, 2)}${c('Output', 'th', 5)}${c('Setup Time', 'th')}${c('Production Time', 'th')}${c('Loss / Down', 'th', 3)}${c("Supervisor's Review", 'th', 2)}</tr>`;
+  h += `<tr>${['Fr (C)', 'Bk (C)', 'Speed', 'Order QTY', 'Order Mtr', 'Print QTY', 'Print Mtr', 'On-Off', 'On-Off', 'Code', 'Time (min)', 'Setup (min)', 'Prod (min)', 'Sign'].map(x => c(x, 'th')).join('')}</tr>`;
+  // data rows (at least 25 rows, like the sheet)
+  const N = Math.max(25, m.data.length);
+  for (let i = 0; i < N; i++) {
+    const r = m.data[i] || [];
+    h += '<tr>' + Array.from({ length: 18 }, (_, k) => c(r[k] || '')).join('') + '</tr>';
+  }
+  // note / totals row
+  h += `<tr>${c('Note:', 't-note', 13)}${c('Total', 't-tot')}${c(f1(T.lt), 't-tot')}${c(f1(T.sm), 't-tot')}${c(f1(T.pm2), 't-tot')}${c('', 't-tot')}</tr>`;
+  // loss / down time code reference
+  h += `<tr>${c('Loss / Down Time Code Reference', 'th', 18)}</tr>`;
+  WS_REF.forEach(row => { h += '<tr>' + row.map(x => c(x, 't-ref', 3)).join('') + '</tr>'; });
+  document.getElementById('ws-table').innerHTML = h + '</tbody>';
+  wsFit();
+}
+// shrink the worksheet so the whole width fits the window (no left/right scrolling)
+function wsFit() {
+  const cap = document.getElementById('ws-capture'), body = document.getElementById('ws-body'), tbl = document.getElementById('ws-table');
+  if (!cap || !body || !tbl.rows.length) return;
+  cap.style.zoom = 1;
+  const need = tbl.scrollWidth, have = body.clientWidth - 4;
+  cap.style.zoom = need > have && have > 0 ? Math.max(0.25, have / need) : 1;
+}
+window.addEventListener('resize', () => { if (document.getElementById('ws-overlay').classList.contains('open')) wsFit(); });
+
+function closeWorksheet() {
+  document.getElementById('ws-overlay').classList.remove('open');
+  document.body.style.overflow = '';
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeWorksheet(); });
+
+function wsLoadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(s); });
+}
+async function downloadWorksheetPDF() {
+  const btn = document.getElementById('ws-pdf-btn'), old = btn.textContent;
+  btn.textContent = 'Creating…'; btn.disabled = true;
+  try {
+    if (!window.html2canvas) await wsLoadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+    if (!window.jspdf) await wsLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    // A4 landscape, 0.04 inch margin on every side
+    const M = 0.04, PW = 11.69 - 2 * M, PH = 8.27 - 2 * M;
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-100000px;top:0;background:#fff;width:max-content;';
+    const tbl = document.getElementById('ws-table').cloneNode(true);
+    tbl.style.cssText = 'border-collapse:collapse;table-layout:fixed;zoom:1;font-size:15px;';
+    holder.appendChild(tbl); document.body.appendChild(holder);
+    const W = Math.max(1500, Math.ceil(tbl.getBoundingClientRect().width) + 4), targetH = Math.round(W * PH / PW);
+    holder.style.width = W + 'px'; tbl.style.width = '100%';
+    if (tbl.offsetHeight < targetH) tbl.style.height = targetH + 'px';   // stretch rows so the sheet fills the page
+    const canvas = await html2canvas(holder, { scale: 2, backgroundColor: '#fff', width: W, windowWidth: W });
+    document.body.removeChild(holder);
+    const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'in', format: 'a4' });
+    const k = Math.min(PW / canvas.width, PH / canvas.height), w = canvas.width * k, h = canvas.height * k;
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', M + (PW - w) / 2, M + (PH - h) / 2, w, h);
+    const dt = (wsFmtDate(document.getElementById('ws-date').value) || 'worksheet').replace(/\s+/g, '-');
+    pdf.save(`${WS.mid}_Worksheet_${dt}_${document.getElementById('ws-shift').value}.pdf`);
+  } catch (err) {
+    alert('PDF তৈরি করা যায়নি: ' + err.message);
+  } finally { btn.textContent = old; btn.disabled = false; }
 }
 
 function closeSheetModal() {
