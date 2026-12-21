@@ -1801,7 +1801,7 @@ function wsRender(m) {
      + `${c('Total', 't-tot')}${c(hrt, 't-tot')}${c('Total', 't-tot')}${c(f2(T.om), 't-tot')}${c(f2(T.pm), 't-tot')}${c('Total', 't-tot')}${c(fi(T.oq), 't-tot')}${c(fi(T.pq), 't-tot')}</tr>`;
   h += `<tr>${c('', 't-gap', 18)}</tr>`;
   // main header (2 rows)
-  h += `<tr>${c('Work Order', 'th', 0, 2)}${c('Label Ref', 'th', 0, 2)}${c('Length (MM)', 'th', 0, 2)}${c('Process', 'th', 2)}${c('No of Block', 'th', 0, 2)}${c('Output', 'th', 5)}${c('Setup Time', 'th')}${c('Production Time', 'th')}${c('Loss / Down', 'th', 3)}${c("Supervisor's Review", 'th', 2)}</tr>`;
+  h += `<tr>${c('Work Order', 'th', 0, 2)}${c('Label Ref', 'th', 0, 2)}${c('Length (MM)', 'th', 0, 2)}${c('Process', 'th', 2)}<td rowspan="2" class="th">No of<br>Block</td>${c('Output', 'th', 5)}${c('Setup Time', 'th')}${c('Production Time', 'th')}${c('Loss / Down', 'th', 3)}${c("Supervisor's Review", 'th', 2)}</tr>`;
   h += `<tr>${['Fr (C)', 'Bk (C)', 'Speed', 'Order QTY', 'Order Mtr', 'Print QTY', 'Print Mtr', 'On-Off', 'On-Off', 'Code', 'Time (min)', 'Setup (min)', 'Prod (min)', 'Sign'].map(x => c(x, 'th')).join('')}</tr>`;
   // data rows (at least 25 rows, like the sheet)
   const N = Math.max(25, m.data.length);
