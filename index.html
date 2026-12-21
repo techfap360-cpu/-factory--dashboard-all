@@ -898,8 +898,8 @@
       </div>
     </div>
     <div class="ws-toolbar">
-      <label class="ws-field">Date<input type="date" id="ws-date" oninput="wsAutoHours();wsChanged()"></label>
-      <label class="ws-field">Shift<select id="ws-shift" onchange="wsAutoHours();wsChanged()"><option>All</option><option>Day</option><option>Night</option></select></label>
+      <label class="ws-field">Date<input type="date" id="ws-date" oninput="wsChanged(true)"></label>
+      <label class="ws-field">Shift<select id="ws-shift" onchange="wsChanged(true)"><option>All</option><option>Day</option><option>Night</option></select></label>
       <label class="ws-field">Hour (S)<input type="number" id="ws-s" value="8" min="0" max="24" step="0.5" oninput="wsChanged()"></label>
       <label class="ws-field">Hour (O)<input type="number" id="ws-o" value="0" min="0" max="24" step="0.5" oninput="wsChanged()"></label>
       <span class="ws-note" id="ws-note">Change Date / Shift to load that day</span>
@@ -1586,17 +1586,6 @@ function wsNextNonEmpty(rows, r, c) {
   return c + 1;
 }
 
-// Hour (S) = real working hours (8 per shift), Hour (O) = overtime hours (2 per shift that ran overtime).
-// Overtime comes from the same detection the dashboard uses (PLAN); the user can still edit both boxes by hand.
-function wsAutoHours() {
-  const iso = document.getElementById('ws-date').value, shift = document.getElementById('ws-shift').value;
-  const plan = (PLAN[WS.mid] || []).filter(p =>
-    new Date(p.ds).toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }) === iso && (shift === 'All' || p.sh === shift));
-  const shifts = shift === 'All' ? Math.max(plan.length, 1) : 1;
-  document.getElementById('ws-s').value = 8 * shifts;
-  document.getElementById('ws-o').value = 2 * plan.filter(p => p.ot).length;
-}
-
 // current production day (8 AM to 8 AM, Bangladesh time) and current shift
 function wsDefaultDayShift(mid) {
   const now = Date.now(), H = 36e5;
@@ -1645,14 +1634,15 @@ async function openWorksheet(e, mid) {
     WS.loc = loc;
     WS.orig = { date: loc.date ? wsParseDate(rows[loc.date.r][loc.date.c]) : '', shift: loc.shift ? rows[loc.shift.r][loc.shift.c].trim().toLowerCase() : '' };
 
-    // defaults: current production day and current shift; Hour S / Hour O follow the duty plan (overtime is detected automatically)
+    // defaults: current production day and current shift, Hour S = 8, Hour O = 0
     const def = wsDefaultDayShift(mid);
     document.getElementById('ws-date').value = def.iso;
     document.getElementById('ws-shift').value = def.shift;
-    wsAutoHours();
+    document.getElementById('ws-s').value = 8;
+    document.getElementById('ws-o').value = 0;
     document.getElementById('ws-loading').style.display = 'none';
     document.getElementById('ws-capture').style.display = 'inline-block';
-    wsChanged();
+    wsChanged(true);
   } catch (err) {
     document.getElementById('ws-loading').textContent = 'Worksheet লোড করা যায়নি: ' + err.message;
   }
@@ -1709,12 +1699,20 @@ function wsBuildFromRecords(iso, shift) {
     row[13] = codes.join(', '); row[14] = f1(lossSec / 60); row[15] = f1(setSec / 60); row[16] = f1(runSec / 60);
     data.push(row);
   });
+  // Overtime (same rule as the dashboard): Day shift still logging after 5:30 PM, or Night shift still logging after 2:30 AM.
+  // Company policy: max 2 h OT per shift, so each shift with OT adds 2 hours to Hour (O).
+  const otSh = { Day: 0, Night: 0 };
+  recs.forEach(r => {
+    const t = new Date(r[C.timestamp]).getTime(), sh = shiftName(r[C.shift]), ds = dayOf(t - 1);
+    if (t > ds + (sh === 'Day' ? 9.5 : 18.5) * H) otSh[sh] = 1;
+  });
+  const ot = (otSh.Day + otSh.Night) * 2;
   const last = recs.length ? recs[recs.length - 1] : null;
   if (isAllShift) {
     const uniq = f => [...new Set(recs.map(r => String(r[f] || '').trim()).filter(Boolean))].join(' / ');
-    return { data, n: recs.length, staff: uniq(C.operator), id: uniq(C.operatorId) };
+    return { data, n: recs.length, ot, staff: uniq(C.operator), id: uniq(C.operatorId) };
   }
-  return { data, n: recs.length, staff: last ? (last[C.operator] || '') : '', id: last ? (last[C.operatorId] || '') : '' };
+  return { data, n: recs.length, ot, staff: last ? (last[C.operator] || '') : '', id: last ? (last[C.operatorId] || '') : '' };
 }
 
 // ---- read the worksheet CSV (values only; the layout is rebuilt from the fixed template below) ----
@@ -1740,7 +1738,7 @@ function wsModelFromSheet(rows) {
   return m;
 }
 
-function wsChanged() {
+function wsChanged(auto) {
   const iso = document.getElementById('ws-date').value, shift = document.getElementById('ws-shift').value;
   const same = iso === WS.orig.date && shift.toLowerCase() === WS.orig.shift;
   const base = wsModelFromSheet(WS.rows);
@@ -1756,6 +1754,8 @@ function wsChanged() {
     model = { title: base.title, staff: '', id: '', data: [] }; note = 'No records found for this date and shift';
   }
   document.getElementById('ws-note').textContent = note;
+  // date / shift changed: Hour (O) is set automatically from the records (manual edits of Hour (O) still work afterwards)
+  if (auto && rec) document.getElementById('ws-o').value = rec.ot || 0;
   model.iso = iso; model.shift = shift;
   model.hs = wsNum(document.getElementById('ws-s').value); model.ho = wsNum(document.getElementById('ws-o').value);
   wsRender(model);
