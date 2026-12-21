@@ -1699,13 +1699,24 @@ function wsBuildFromRecords(iso, shift) {
     row[13] = codes.join(', '); row[14] = f1(lossSec / 60); row[15] = f1(setSec / 60); row[16] = f1(runSec / 60);
     data.push(row);
   });
-  // Overtime (same rule as the dashboard): Day shift still logging after 5:30 PM, or Night shift still logging after 2:30 AM.
-  // Company policy: max 2 h OT per shift, so each shift with OT adds 2 hours to Hour (O).
+  // Overtime (max 2 h per shift, company policy):
+  //  Day shift (starts 8 AM): OT when it still logs after 5:30 PM.
+  //  Night shift: depends on when the night shift started (first Night record's start time)
+  //    started before ~6 PM (5 / 5:30 PM start): normal end 2 AM  -> OT when it logs after 2:30 AM
+  //    started at ~7 PM (7 / 7:30 PM start):      normal end 4 AM  -> OT when it logs after 4:30 AM
   const otSh = { Day: 0, Night: 0 };
+  let nightStart = Infinity, nightDs = 0, nightEnd = 0;
   recs.forEach(r => {
     const t = new Date(r[C.timestamp]).getTime(), sh = shiftName(r[C.shift]), ds = dayOf(t - 1);
-    if (t > ds + (sh === 'Day' ? 9.5 : 18.5) * H) otSh[sh] = 1;
+    if (sh === 'Day') { if (t > ds + 9.5 * H) otSh.Day = 1; return; }
+    const st = t - (secOf(r[C.setup]) + secOf(r[C.runDuration])) * 1000;
+    if (st < nightStart) nightStart = st;
+    nightDs = ds; if (t > nightEnd) nightEnd = t;
   });
+  if (nightEnd) {
+    const lateStart = nightStart >= nightDs + 10 * H;      // night started at/after 6 PM (i.e. the 7 PM pattern)
+    if (nightEnd > nightDs + (lateStart ? 20.5 : 18.5) * H) otSh.Night = 1;
+  }
   const ot = (otSh.Day + otSh.Night) * 2;
   const last = recs.length ? recs[recs.length - 1] : null;
   if (isAllShift) {
