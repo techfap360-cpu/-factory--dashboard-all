@@ -1849,7 +1849,7 @@ function printWorksheet() {
   const d = fr.contentWindow.document;
   d.open();
   d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${wsEsc(WS.mid)} Worksheet</title><style>
-    @page { size: A4 landscape; margin: 0.04in; }
+    @page { size: A4 landscape; margin: 0.04in 0.3in; }   /* top/bottom 0.04in, left/right 0.3in */
     html, body { margin: 0; padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     ${css}
     .ws-tpl { width: 100% !important; height: 7.9in; font-size: 11px; }
@@ -1864,8 +1864,8 @@ async function downloadWorksheetPDF() {
   try {
     if (!window.html2canvas) await wsLoadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
     if (!window.jspdf) await wsLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-    // A4 landscape, 0.04 inch margin on every side
-    const M = 0.04, PW = 11.69 - 2 * M, PH = 8.27 - 2 * M;
+    // A4 landscape: 0.3 inch margin left/right, 0.04 inch top/bottom
+    const MX = 0.3, MY = 0.04, PW = 11.69 - 2 * MX, PH = 8.27 - 2 * MY;
     const holder = document.createElement('div');
     holder.style.cssText = 'position:fixed;left:-100000px;top:0;background:#fff;width:max-content;';
     const tbl = document.getElementById('ws-table').cloneNode(true);
@@ -1878,7 +1878,7 @@ async function downloadWorksheetPDF() {
     document.body.removeChild(holder);
     const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'in', format: 'a4' });
     const k = Math.min(PW / canvas.width, PH / canvas.height), w = canvas.width * k, h = canvas.height * k;
-    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', M + (PW - w) / 2, M + (PH - h) / 2, w, h);
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', MX + (PW - w) / 2, MY + (PH - h) / 2, w, h);
     const dt = (wsFmtDate(document.getElementById('ws-date').value) || 'worksheet').replace(/\s+/g, '-');
     pdf.save(`${WS.mid}_Worksheet_${dt}_${document.getElementById('ws-shift').value}.pdf`);
   } catch (err) {
